@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pymongo.errors import PyMongoError
 
 from mem0.vector_stores.mongodb import MongoDB
 
@@ -450,3 +451,32 @@ def test_search_allows_scalar_filter_values(mongo_vector_fixture):
     mock_collection.list_search_indexes.return_value = ["test_collection_vector_index"]
 
     mongo_vector.search("q", [0.1] * 1536, top_k=2, filters={"user_id": "alice", "count": 5})
+
+
+def test_insert_write_failure_raises(mongo_vector_fixture):
+    """#7997: a rejected insert must not be logged and swallowed — Memory would
+    report the memory as stored and lose the only chance to retry it."""
+    mongo_vector, mock_collection, _ = mongo_vector_fixture
+    mock_collection.insert_many.side_effect = PyMongoError("write rejected")
+
+    with pytest.raises(PyMongoError, match="write rejected"):
+        mongo_vector.insert([[0.1] * 1536], [{"name": "vector1"}], ["id1"])
+
+
+def test_update_write_failure_raises(mongo_vector_fixture):
+    """#7997: a failed update used to fall through to a None return, which
+    callers read as 'document not found' rather than a failed write."""
+    mongo_vector, mock_collection, _ = mongo_vector_fixture
+    mock_collection.update_one.side_effect = PyMongoError("write rejected")
+
+    with pytest.raises(PyMongoError, match="write rejected"):
+        mongo_vector.update(vector_id="id1", payload={"data": "x"})
+
+
+def test_delete_write_failure_raises(mongo_vector_fixture):
+    """#7997: a failed delete must surface as an error, not as success."""
+    mongo_vector, mock_collection, _ = mongo_vector_fixture
+    mock_collection.delete_one.side_effect = PyMongoError("write rejected")
+
+    with pytest.raises(PyMongoError, match="write rejected"):
+        mongo_vector.delete(vector_id="id1")
