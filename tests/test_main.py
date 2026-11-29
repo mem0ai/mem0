@@ -27,6 +27,7 @@ def memory_instance():
         mock_embedder.create.return_value = Mock()
         mock_vector_store.create.return_value = Mock()
         mock_vector_store.create.return_value.search.return_value = []
+        mock_vector_store.create.return_value.count.return_value = 0
         mock_llm.create.return_value = Mock()
 
         config = MemoryConfig(version="v1.1")
@@ -44,6 +45,7 @@ def memory_custom_instance():
         mock_embedder.create.return_value = Mock()
         mock_vector_store.create.return_value = Mock()
         mock_vector_store.create.return_value.search.return_value = []
+        mock_vector_store.create.return_value.count.return_value = 0
         mock_llm.create.return_value = Mock()
 
         config = MemoryConfig(

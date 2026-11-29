@@ -146,6 +146,10 @@ features = [
 [tool.hatch.envs.enola]
 features = ["enola", "test", "dev"]
 
+[tool.hatch.envs.enola-sdk]
+template = "enola"
+features = ["enola", "test", "vector-stores", "llms", "extras", "dev"]
+
 [tool.hatch.envs.enola.scripts]
 test = "pytest tests/integrations/enola {args}"
 lint = [

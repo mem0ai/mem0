@@ -5,9 +5,11 @@
 !mem0
 !mem0/**
 !tests
-!tests/__init__.py
-!tests/integrations
-!tests/integrations/**
+!tests/**
+!server
+!server/*.py
+!server/routers
+!server/routers/*.py
 !integrations
 !integrations/enola
 !integrations/enola/service.py
@@ -17,6 +19,7 @@
 !scripts
 !scripts/check-llms-txt-coverage.py
 !scripts/llms-txt-ignore.txt
+!scripts/oss-to-platform-migrate.sh
 !docs
 !docs/**
 **/__pycache__

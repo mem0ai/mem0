@@ -12,6 +12,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from mem0.integrations.enola.adapter import CodeMemory, Enola, IntegrationError
 
@@ -70,6 +71,16 @@ class IntegrationTests(unittest.TestCase):
     def setUp(self):
         from mem0 import Memory
 
+        # The full SDK suite needs its default telemetry behavior. These real
+        # local-store fixtures and their child CLIs must remain isolated from
+        # the SDK's shared migration store and external telemetry.
+        for fixture_patch in (
+            patch.dict(os.environ, {"MEM0_TELEMETRY": "false"}),
+            patch("mem0.memory.main.MEM0_TELEMETRY", False),
+            patch("mem0.memory.telemetry.MEM0_TELEMETRY", False),
+        ):
+            fixture_patch.start()
+            self.addCleanup(fixture_patch.stop)
         self.temp = tempfile.TemporaryDirectory(prefix="enola-mem0 ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

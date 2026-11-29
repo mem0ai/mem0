@@ -454,3 +454,38 @@ repository and memory store. It verifies saves, semantic recall, and code checks
 with no OpenAI credential, rejects LLM inference, and verifies metadata recall
 does not request embeddings. It is skipped by the standard offline suite. This
 single-note smoke test checks wiring, not retrieval quality across a corpus.
+
+## Full SDK test suite
+
+The focused `check.sh` run does not establish that all Mem0 SDK tests pass. To
+run the whole `tests/` tree in Docker, with Mem0's broader development dependency
+groups and the Enola extra managed by Hatch:
+
+```sh
+docker build --target sdk-test -f integrations/enola/Dockerfile \
+  -t mem0-enola-sdk-test .
+docker run --rm --network none mem0-enola-sdk-test
+```
+
+This is a larger image than the focused test image. The run must finish with
+exit code zero and no failed tests or collection errors. Review skipped tests;
+provider/service-specific skips do not establish coverage of those integrations.
+The live Ollama test remains opt-in and is run separately as described above.
+The default image validates Python 3.12, not the full supported Python matrix.
+If dependency setup or existing tests fail, investigate them rather than treating
+the focused Enola results as a passing full SDK run.
+
+The broader dependencies enable Qdrant's optional FastEmbed BM25 encoder. Its
+resources are downloaded during the image build and verified in a networkless
+build step. Test execution uses the cached resources with Hugging Face offline
+mode, avoiding model-download retries during real Mem0 writes. Provider unit
+tests retain their normal mocks. Verbose test names, 60-second diagnostic stack
+dumps, and the 20 slowest tests make long waits visible; a stack dump does not
+terminate the test or count as a test failure.
+
+The full-suite image includes the migration shell script, curl, and system libpq
+for psycopg3. It verifies the selected driver during the build. Existing SDK
+tests run with their default telemetry-enabled branches; outbound traffic is
+still blocked by `--network none`. Enola's real local-store fixtures disable
+telemetry within their own scope, including child CLI processes, and restore
+the SDK defaults afterwards. The normal application image keeps telemetry off.

@@ -27,3 +27,28 @@ COPY scripts/llms-txt-ignore.txt /app/scripts/llms-txt-ignore.txt
 COPY docs /app/docs
 ENV ENOLA_INTEGRATION_TESTS=1 ENOLA_WHEEL_TESTS=1
 ENTRYPOINT ["hatch", "run", "enola:test", "-v"]
+
+# Optional full SDK validation. This larger environment mirrors Mem0's dev
+# dependency groups and also includes the Enola extra for the new tests.
+FROM test AS sdk-test
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential libgeos-dev libpq5 curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY tests /app/tests
+COPY server /app/server
+COPY scripts/oss-to-platform-migrate.sh /app/scripts/oss-to-platform-migrate.sh
+RUN hatch env create enola-sdk
+# Existing SDK tests exercise the normal telemetry-enabled branches. The
+# --network none runtime still blocks outbound traffic; Enola fixtures explicitly
+# disable telemetry for their real local stores and child CLI processes.
+ENV MEM0_TELEMETRY=true
+RUN hatch run enola-sdk:python -c \
+    'from mem0.vector_stores.pgvector import PSYCOPG_VERSION; assert PSYCOPG_VERSION == 3, "Full SDK tests require the installed psycopg3 driver and system libpq"'
+# The broader extras enable Qdrant's optional BM25 encoder. Cache its resources
+# at build time so real Mem0 writes do not retry downloads in offline tests.
+ENV FASTEMBED_CACHE_PATH=/opt/fastembed-cache
+RUN hatch run enola-sdk:python -c \
+    'from fastembed import SparseTextEmbedding; list(SparseTextEmbedding(model_name="Qdrant/bm25").embed(["cache readiness"]))'
+ENV HF_HUB_OFFLINE=1
+RUN --network=none timeout 120 hatch run enola-sdk:python -c \
+    'from fastembed import SparseTextEmbedding; list(SparseTextEmbedding(model_name="Qdrant/bm25").embed(["offline readiness"]))'
+ENTRYPOINT ["hatch", "run", "enola-sdk:python", "-m", "pytest", "tests", "-ra", "-vv", "-o", "faulthandler_timeout=60", "--durations=20"]
