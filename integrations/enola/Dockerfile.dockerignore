@@ -11,6 +11,9 @@
 !integrations
 !integrations/enola
 !integrations/enola/service.py
+!integrations/enola/evaluate.py
+!integrations/enola/evaluation-mem0.json
+!integrations/enola/mem0-config*.json
 !scripts
 !scripts/check-llms-txt-coverage.py
 !scripts/llms-txt-ignore.txt

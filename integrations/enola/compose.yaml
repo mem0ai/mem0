@@ -12,6 +12,26 @@ x-enola-environment: &enola-environment
   ENOLA_TOKEN_FILE: /run/enola/token
 
 services:
+  ollama:
+    image: ollama/ollama:0.40.19
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ollama-model:
+    <<: *runtime
+    profiles: [models]
+    entrypoint: [hatch, run, 'enola:python', /app/integrations/enola/service.py, prepare-ollama]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
   bootstrap:
     <<: *runtime
     entrypoint: [hatch, run, 'enola:python', /app/integrations/enola/service.py, bootstrap]
@@ -68,4 +88,5 @@ services:
 volumes:
   enola-tokens:
   memory-data:
-    name: enola-mem0-data
+    name: ${ENOLA_MEMORY_VOLUME:-enola-mem0-ollama-data}
+  ollama-models:

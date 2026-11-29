@@ -29,13 +29,20 @@ From the repository root:
 
 ```sh
 export REPO_DIR=/absolute/path/to/payments
-export OPENAI_API_KEY=your-key
 
-docker compose -f integrations/enola/compose.yaml up --build --wait
+sh integrations/enola/start.sh
 ```
 
-This starts three services:
+No API key or host Ollama installation is required. The first start downloads
+the embedding model; subsequent starts reuse its Docker volume.
+The script starts the resident services with Compose, then runs the model
+preparation job. Plain `compose up` starts Ollama but does not pull its model.
 
+This starts these services:
+
+- `ollama` runs the local embedding server, without publishing a host port.
+- `ollama-model` downloads and warms `nomic-embed-text:v1.5`, checks its 768
+  dimensions, and exits successfully. Model startup stays outside application reads.
 - `bootstrap` creates a private bearer token and indexes the repository once.
 - `enola` serves that graph from memory, with read-only access to the repository.
 - `indexer` checks for repository changes every five seconds. It invokes
@@ -69,10 +76,10 @@ index-status
 fork; a basename is insufficient. User and repository scope are applied to every
 memory query and checked on records fetched by ID. These filters supplement the
 store's access controls. Qdrant storage, history, the anchor index and the write
-ledger persist in the `memory-data` volume. Its actual name is
-`enola-mem0-data`, matching the earlier standalone Docker example. Existing notes
-and ledgers in that volume are retained. Run `reindex` once for each existing
-user/repository scope after upgrading. Local Qdrant supports one adapter
+ledger persist in the `memory-data` volume, named `enola-mem0-ollama-data` by
+default. Ollama uses the separate `enola_memories_nomic_v15` collection. Previous
+OpenAI data in `enola-mem0-data` is retained; it is not silently mixed, migrated,
+or re-embedded. `ENOLA_MEMORY_VOLUME` selects a different data volume. Local Qdrant supports one adapter
 process using its storage path at a time; use a supported server backend for
 concurrent clients. Share the same anchor-index/write-ledger database between
 writers. Separate ledgers cannot guarantee duplicate prevention or index coverage.
@@ -85,11 +92,26 @@ failure. This integration supports one repository per served graph.
 
 `remember` uses `infer=False`: Mem0 stores the exact note, bypassing LLM fact
 extraction. Saving notes and semantic `recall` still require embeddings. The default
-configuration uses OpenAI embeddings; replace it with a supported provider of your
-choice. No models or API keys are needed for `graph`.
+configuration uses local Ollama embeddings through its OpenAI-compatible API.
+The `openai` provider name selects the wire protocol; requests go only to
+`http://ollama:11434/v1`, using a dummy local key. The initialized LLM client has
+an unavailable loopback endpoint, so accidental inference fails instead of
+calling a cloud service. No chat model is downloaded. No models or API keys are
+needed for `graph`; running just that adapter command does not depend on Ollama.
+
+Ollama is pinned to `ollama/ollama:0.40.19`; the model is
+`nomic-embed-text:v1.5` with 768 dimensions. The CPU Docker setup is portable but
+is not guaranteed to match cloud embedding latency. The model is warmed once
+and kept loaded for 24 hours after use. Benchmark on the target hardware.
+
+For an existing OpenAI store, select `mem0-config-openai.json` and set
+`ENOLA_MEMORY_VOLUME=enola-mem0-data`; that optional configuration still requires
+`OPENAI_API_KEY`. For metadata-only access to that old store, select
+`mem0-config-openai-metadata-only.json` instead. Changing models requires a
+separate vector collection and index/ledger, or an explicit re-embedding migration.
 
 `recall-code`, `validate`, index maintenance and reconciliation use metadata only.
-For an existing default Qdrant store, they can run without an OpenAI key by setting:
+For an existing default Qdrant store, they can run with no embedding server by setting:
 
 ```sh
 export MEM0_CONFIG=./mem0-config-metadata-only.json
@@ -175,8 +197,63 @@ refuses to replace the index partially. Increase the bound if it is exceeded. It
 uses Mem0's OSS `get_all` API, whose interface has no continuation cursor; the
 normal indexed recall path provides its own keyset pagination. Scope counts,
 unverified records and pending writes remain visible in `index-status`. Writes or
-metadata edits made outside this adapter require another reindex; this integration
-does not subscribe to external Mem0 mutations.
+metadata edits made outside this adapter can use targeted `sync` notifications.
+Use `reindex` when changed IDs are unknown; this integration does not subscribe
+to external Mem0 mutations automatically.
+
+## Freshness guards, named anchors, and compatibility
+
+These saves require the desired indexed version before doing any memory write:
+
+```text
+remember --symbol billing.retry --expected-snapshot-id <operator-issued-id> 'Retries must be idempotent.'
+remember --at billing.py:1 --expected-commit <full-sha> 'Retries must be idempotent.'
+```
+
+`expected_commit` requires both the exact SHA and a clean indexed tree. It checks
+committed content, not whether subsequent uncommitted filesystem edits have been
+indexed. For those, obtain the expected snapshot ID from the indexing job. Passing
+an old receipt's own ID back to the server does not establish source freshness.
+Without either option, existing saves retain their original request pattern.
+
+`--symbol` uses a batched `locate(names=...)` lookup. Ambiguous names report the
+candidate IDs, files, and lines. Qualify the name or pass `--symbol-id <id>`; for
+overloads sharing one ID, use `--at` to pick the declaration. Repeat flags for
+multiple anchors. The Python API accepts `symbols`, `symbol_ids`,
+`expected_snapshot_id`, and `expected_commit` as keyword arguments to `remember`.
+
+Run `--repo /repo check-server` through the adapter CLI, or call
+`backend.check_compatibility()` at application startup. The preflight checks the
+live server's required tools and input fields and reports its version. Successful
+results are cached per backend instance; `force=True` refreshes the cache after
+deployments. Discovery is explicit and adds no requests to normal recall.
+
+## Reconcile external updates without a full scan
+
+After a direct Mem0 mutation, notify the affected scope:
+
+```python
+memory.update(memory_id, "Updated note")
+notes.sync([memory_id])
+
+memory.delete(memory_id)
+notes.sync([memory_id])
+```
+
+The CLI equivalent is `sync --memory-id <id>`, with repeated flags for a batch of
+up to 1000 IDs. It fetches current records by ID and atomically updates or removes
+their local index entries. A failed batch rolls back; repeat notifications are
+safe. Scope changes remove the old scope's entry without exposing another user's
+memory. Index revisions invalidate old recall cursors. Sync neither sends
+embeddings nor queries the graph or the entire memory store.
+
+For asynchronous writes, deliver IDs and their user/repository scope through a
+durable event queue, and acknowledge only after sync succeeds. Delete events
+must retain the original scope. The worker reads current records, so it does not
+replay stale event payloads. A new index still requires a complete initial
+rebuild if memories already exist. Unknown mutations require a scheduled
+`reindex`; automatically discovering arbitrary external changes requires a
+change feed or a scan. Neither is added to normal recall.
 
 ## Snapshot freshness and write recovery
 
@@ -223,14 +300,16 @@ from mem0 import Memory
 from mem0.integrations.enola import HttpEnola
 from mem0.integrations.enola import CodeMemory
 
-enola = HttpEnola('/repo', 'http://enola:7341/mcp', token)
+enola = HttpEnola("/repo", "http://enola:7341/mcp", token)
 adapter = CodeMemory(
-    Memory.from_config(config), enola,
-    user_id='alice', repo_key='github.com/acme/payments',
-    ledger='/data/writes.sqlite',
+    Memory.from_config(config),
+    enola,
+    user_id="alice",
+    repo_key="github.com/acme/payments",
+    ledger="/data/writes.sqlite",
 )
-adapter.remember('Retry returns two attempts.', locations=['billing.py:1'])
-notes = adapter.recall_code(['billing.py:1'])
+adapter.remember("Retry returns two attempts.", locations=["billing.py:1"])
+notes = adapter.recall_code(["billing.py:1"])
 ```
 
 Async applications should run this synchronous API in a worker thread. The MCP
@@ -300,3 +379,78 @@ Compatibility target: this Mem0 checkout, Python 3.12, `enola-cli==0.5.4`, and
 `mcp==1.26.0`. No source-built Enola binary or separately published adapter is
 required. The tests are opt-in outside Docker via `ENOLA_INTEGRATION_TESTS=1`.
 Importing Mem0 does not start Enola or enable code-linked memory automatically.
+
+## Real-repository quality and performance evaluation
+
+The opt-in evaluator uses the actual Mem0 repository, real Mem0/Qdrant, and your
+configured embedding provider. It seeds two explicitly judged notes against
+`Memory.add` and `Memory.search`, resolves locations from Python declarations,
+and evaluates graph and semantic queries. This is a small starting dataset,
+not a comprehensive retrieval-quality claim. Add team-specific judgments and a
+representative note corpus before using the results for a production decision.
+
+Keep the previously passing Docker image before rebuilding:
+
+```sh
+docker tag mem0-enola-test mem0-enola-before
+sh integrations/enola/check.sh --format
+```
+
+Start the Compose server with `REPO_DIR` pointing at the Mem0 checkout. The
+default embedding configuration uses the local Ollama service without credentials:
+
+```sh
+export REPO_DIR=/absolute/path/to/mem0
+docker compose -f integrations/enola/compose.yaml up --build --wait
+docker compose -f integrations/enola/compose.yaml run --rm ollama-model
+sh integrations/enola/evaluate.sh mem0-enola-before evaluation-before.json --seed
+sh integrations/enola/evaluate.sh mem0-enola-test evaluation-after.json \
+  --baseline /data/evaluation-before.json
+```
+
+`evaluate.sh` mounts the same evaluator into both images, so the baseline uses
+the old SDK rather than accidentally importing candidate source. Both runs use
+the same server, private token volume, corpus, scope, and saved memory-ID
+manifest. Seeding is explicit and writes only to the `enola-evaluation` user
+scope. Normal timed runs only read. Reports persist in `enola-mem0-ollama-data` and are
+also printed as JSON. Do not run concurrent local-Qdrant clients on that volume.
+Set `ENOLA_DOCKER_NETWORK` or `ENOLA_TOKEN_VOLUME` when using different Compose
+names. `MEM0_CONFIG` may select another working provider configuration.
+
+Reports include cold-read latency, warm p50/p95, per-query backend call counts,
+precision@k (relevant hits divided by k), recall@k, reciprocal rank, and saved
+anchor statuses. Preflight startup cost is reported separately. The comparison
+rejects changed workloads, snapshots, corpora, scopes, or embedding profiles.
+It exits nonzero for increased cold/p50/p95 latency, extra backend calls, reduced
+relevance, or incorrect refactoring status. The default measured latency
+regression allowance is zero; `--max-regression-percent` can set an explicit
+allowance. Repeat measurements on a stable, otherwise idle environment: a zero
+threshold is sensitive to scheduling and network noise, and is not a universal
+proof of zero overhead. Startup preflight is opt-in and is not hidden in reads.
+
+To evaluate refactoring, keep the seeded notes and manifest, then change a
+disposable clone and let Enola reindex. Do not reseed: that would replace the
+versions being checked. Adjust each note's `expected_status` in a copied dataset
+(`current` for line shifts, `moved` for a verified move, `rewritten` for a body
+change), update target paths after moves, and pass `--cases /evaluation/<file>`.
+Run without `--baseline` because the snapshot/workload changed. The report
+checks the original saved notes against the refactored real source. Never
+perform these mutations in a working repository with unrelated changes.
+`--skip-semantic` isolates graph retrieval, but seeding still requires embeddings.
+
+## Live Ollama smoke test
+
+After `start.sh` finishes, build and format the test image with
+`sh integrations/enola/check.sh --format`, then run:
+
+```sh
+docker run --rm --network enola-mem0_default --entrypoint hatch \
+  -e ENOLA_OLLAMA_TESTS=1 mem0-enola-test run enola:python -m pytest \
+  tests/integrations/enola/test_ollama_provider.py -v
+```
+
+This uses real Ollama embeddings, Mem0, Qdrant, and Enola in a temporary test
+repository and memory store. It verifies saves, semantic recall, and code checks
+with no OpenAI credential, rejects LLM inference, and verifies metadata recall
+does not request embeddings. It is skipped by the standard offline suite. This
+single-note smoke test checks wiring, not retrieval quality across a corpus.

@@ -165,6 +165,25 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaises(IntegrationError):
             self.adapter.remember("No symbol here", locations=["missing.py:1"])
 
+    def test_symbol_name_and_expected_snapshot_use_real_enola(self):
+        receipt = self.enola.refresh()
+        symbol = self.enola.anchor(["billing.py:1"])[0]["stamp"]
+        saved = self.adapter.remember(
+            "Named note", symbols=[symbol["name"]], expected_snapshot_id=receipt["snapshot_id"]
+        )
+        self.assertEqual(saved["snapshot_id"], receipt["snapshot_id"])
+        with self.assertRaisesRegex(IntegrationError, "Expected snapshot"):
+            self.adapter.remember("Stale note", symbols=[symbol["name"]], expected_snapshot_id="not-served")
+        self.assertEqual(len(self.memory.get_all(filters=self.adapter.filters(), top_k=10)["results"]), 1)
+
+    def test_external_delete_sync_uses_real_mem0_without_embeddings(self):
+        saved = self.save()
+        self.memory.delete(saved["id"])
+        before = len(Embeddings.calls)
+        self.assertEqual(self.adapter.sync([saved["id"]])["removed"], [saved["id"]])
+        self.assertEqual(self.adapter.recall_code(["billing.py:1"])["results"], [])
+        self.assertEqual(len(Embeddings.calls), before)
+
     def test_graph_and_code_recall_use_real_call_edges_without_embeddings(self):
         self.source.write_text("from limits import allowed\n\ndef retry():\n    return allowed()\n", encoding="utf-8")
         (self.repo / "limits.py").write_text("def allowed():\n    return 2\n", encoding="utf-8")

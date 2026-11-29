@@ -12,7 +12,7 @@ ENV ENOLA_NO_UPDATE_CHECK=1 ENOLA_NO_PROMPTS=1 MEM0_TELEMETRY=false \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY mem0 ./mem0
-COPY integrations/enola/service.py /app/integrations/enola/service.py
+COPY integrations/enola /app/integrations/enola
 RUN hatch env create enola
 ENTRYPOINT ["hatch", "run", "enola:python", "-m", "mem0.integrations.enola"]
 

@@ -12,6 +12,29 @@ from mem0.integrations.enola.http import HttpEnola
 
 
 class HttpContractTests(unittest.TestCase):
+    def test_compatibility_preflight_checks_fields_and_is_cached(self):
+        backend = HttpEnola("/repo", "http://localhost:7341/mcp", "a" * 64)
+        fields = {
+            "snapshot_receipt": ["output_mode"],
+            "locate": ["locations", "names", "stamps"],
+            "traverse": ["start", "direction", "relation_kinds", "max_depth", "max_nodes", "output_mode"],
+            "query_facts": ["names", "offset", "limit", "output_mode"],
+        }
+        response = {
+            "server": {"name": "enola", "version": "0.5.4"},
+            "tools": [
+                {"name": name, "inputSchema": {"properties": {field: {} for field in keys}}}
+                for name, keys in fields.items()
+            ],
+        }
+        with patch.object(backend, "_call", return_value=response) as call:
+            self.assertTrue(backend.check_compatibility()["compatible"])
+            self.assertTrue(backend.check_compatibility()["cached"])
+            self.assertEqual(call.call_count, 1)
+            response["tools"][1]["inputSchema"]["properties"].pop("names")
+            with self.assertRaisesRegex(IntegrationError, "locate.names"):
+                backend.check_compatibility(force=True)
+
     def setUp(self):
         self.enola = HttpEnola("/repo", "http://localhost:7341/mcp", "a" * 64)
         self.receipt = {"format_version": 1, "snapshot_id": "sha256:first", "repo_path": "/repo", "quality": {}}

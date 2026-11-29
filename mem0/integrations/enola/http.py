@@ -23,6 +23,7 @@ class HttpEnola(Enola):
             raise IntegrationError("An Enola bearer token of at least 32 characters is required.")
         self.url, self.token, self.timeout = url, token.strip(), timeout
         self.receipt = {}
+        self._compatibility = None
 
     def run(self, *args, **kwargs):
         raise IntegrationError("HTTP clients do not execute Enola commands; the operator owns indexing.")
@@ -45,7 +46,19 @@ class HttpEnola(Enola):
                     async with ClientSession(
                         read, write, read_timeout_seconds=timedelta(seconds=self.timeout)
                     ) as session:
-                        await session.initialize()
+                        initialized = await session.initialize()
+                        if tool == "__enola_tools__":
+                            tools, cursor, seen = [], None, set()
+                            while True:
+                                page = await session.list_tools(cursor=cursor)
+                                tools.extend(item.model_dump(by_alias=True) for item in page.tools)
+                                cursor = page.nextCursor
+                                if not cursor:
+                                    break
+                                if cursor in seen:
+                                    raise IntegrationError("Enola tool discovery pagination made no progress.")
+                                seen.add(cursor)
+                            return {"server": initialized.serverInfo.model_dump(), "tools": tools}
                         result = await session.call_tool(tool, arguments)
             content = "\n".join(block.text for block in result.content if getattr(block, "type", None) == "text")
             if result.isError:
@@ -66,6 +79,35 @@ class HttpEnola(Enola):
             raise IntegrationError(
                 f"Enola HTTP {tool} failed ({type(error).__name__}); check the endpoint, authentication and server logs."
             ) from error
+
+    def check_compatibility(self, *, force=False):
+        """Run once at startup, outside timed reads; cache per backend instance."""
+        if self._compatibility is not None and not force:
+            return {**self._compatibility, "cached": True}
+        self._compatibility = None
+        required = {
+            "snapshot_receipt": {"output_mode"},
+            "locate": {"locations", "names", "stamps"},
+            "traverse": {"start", "direction", "relation_kinds", "max_depth", "max_nodes", "output_mode"},
+            "query_facts": {"names", "offset", "limit", "output_mode"},
+        }
+        response = self._call("__enola_tools__", {})
+        tools = {item["name"]: item for item in response.get("tools", [])}
+        missing = []
+        for name, fields in required.items():
+            if name not in tools:
+                missing.append(name)
+            else:
+                properties = tools[name].get("inputSchema", {}).get("properties", {})
+                missing.extend(f"{name}.{field}" for field in sorted(fields - properties.keys()))
+        if missing:
+            raise IntegrationError(
+                "Incompatible Enola server: missing "
+                + ", ".join(missing)
+                + ". Required contract: Enola 0.5.4 tools (snapshot_receipt, locate, traverse, query_facts)."
+            )
+        self._compatibility = {"compatible": True, "server": response.get("server", {}), "cached": False}
+        return dict(self._compatibility)
 
     def refresh(self):
         # Refresh means read current served provenance, never trigger indexing.

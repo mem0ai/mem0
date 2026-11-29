@@ -149,13 +149,13 @@ features = ["enola", "test", "dev"]
 [tool.hatch.envs.enola.scripts]
 test = "pytest tests/integrations/enola {args}"
 lint = [
-    "ruff check mem0/integrations tests/integrations/enola integrations/enola/service.py",
-    "ruff format --check mem0/integrations tests/integrations/enola integrations/enola/service.py",
-    "isort --check-only mem0/integrations tests/integrations/enola integrations/enola/service.py",
+    "ruff check mem0/integrations tests/integrations/enola integrations/enola",
+    "ruff format --check mem0/integrations tests/integrations/enola integrations/enola",
+    "isort --check-only mem0/integrations tests/integrations/enola integrations/enola",
 ]
 format = [
-    "isort mem0/integrations tests/integrations/enola integrations/enola/service.py",
-    "ruff format mem0/integrations tests/integrations/enola integrations/enola/service.py",
+    "isort mem0/integrations tests/integrations/enola integrations/enola",
+    "ruff format mem0/integrations tests/integrations/enola integrations/enola",
 ]
 
 [tool.hatch.envs.default.scripts]

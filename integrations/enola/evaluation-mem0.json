@@ -1,0 +1,36 @@
+{
+  "notes": [
+    {
+      "key": "exact-note-storage",
+      "text": "Use infer=False to store exact text through Memory.add. This skips LLM fact extraction but still requires embeddings.",
+      "target": {"file": "mem0/memory/main.py", "declaration": "Memory.add"}
+    },
+    {
+      "key": "search-user-scope",
+      "text": "Scope Memory.search with filters containing user_id. Retrieval should remain inside the intended user's memory scope.",
+      "target": {"file": "mem0/memory/main.py", "declaration": "Memory.search"}
+    }
+  ],
+  "cases": [
+    {
+      "name": "notes-near-add", "kind": "graph", "k": 10, "max_depth": 2,
+      "target": {"file": "mem0/memory/main.py", "declaration": "Memory.add"},
+      "relevant": ["exact-note-storage"]
+    },
+    {
+      "name": "notes-near-search", "kind": "graph", "k": 10, "max_depth": 2,
+      "target": {"file": "mem0/memory/main.py", "declaration": "Memory.search"},
+      "relevant": ["search-user-scope"]
+    },
+    {
+      "name": "exact-storage-question", "kind": "semantic", "k": 1,
+      "query": "How can I save the original note without using a model to extract facts?",
+      "relevant": ["exact-note-storage"]
+    },
+    {
+      "name": "user-isolation-question", "kind": "semantic", "k": 1,
+      "query": "How should retrieval prevent mixing different users' memories?",
+      "relevant": ["search-user-scope"]
+    }
+  ]
+}

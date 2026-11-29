@@ -36,11 +36,13 @@ From the Mem0 repository root, use a regular Git clone as the indexed repository
 
 ```bash
 export REPO_DIR=/absolute/path/to/payments
-export OPENAI_API_KEY=your-key
-docker compose -f integrations/enola/compose.yaml up --build --wait
+sh integrations/enola/start.sh
 ```
 
-The initial job generates a private token and indexes the repository. A resident
+The script starts Ollama in Docker, pulls and warms `nomic-embed-text:v1.5`, and
+verifies that its embeddings have 768 dimensions. No OpenAI API key or host
+model installation is required. Model weights are cached in a Docker volume.
+The initial indexing job generates a private token and indexes the repository. A resident
 Enola server handles graph queries over authenticated MCP Streamable HTTP. A
 separate indexer refreshes artifacts after source changes; the server reloads
 completed snapshots. No port is published to the host. Add `.enola/` to the
@@ -91,6 +93,63 @@ related = notes.recall_code(["billing.py:1"], max_depth=2)
 checks = notes.validate(limit=100)
 ```
 
+## Freshness and symbol-name selection
+
+Require an exact operator-issued snapshot ID when saving against a particular
+indexed tree, or a full commit SHA when saving against a clean indexed commit:
+
+```python
+saved = notes.remember(
+    "Retry returns two attempts.",
+    symbols=["billing.retry"],
+    expected_snapshot_id="the-snapshot-id-returned-by-your-indexing-job",
+)
+```
+
+The CLI equivalents are `remember --symbol billing.retry --expected-snapshot-id
+<id> 'note'` and `remember --at billing.py:1 --expected-commit <full-sha> 'note'`.
+Mismatches reject the save before anchoring, embedding, or writing memory.
+`expected_commit` also rejects a dirty or unknown dirty state. A commit check
+identifies committed content; it cannot establish that later uncommitted source
+edits have been indexed. Use the indexing job's expected snapshot ID for those.
+Reading an old receipt and passing its own ID back does not establish freshness.
+
+Symbol names resolve through Enola's batched name lookup. Ambiguous names fail
+with candidate IDs, files, and declaration lines. Pass `--symbol-id <id>` to
+choose a candidate, qualify the name, or use `--at` to distinguish declarations
+sharing an ID. Python accepts `symbol_ids=[...]`. Nothing silently chooses the
+first match. Location-based saves retain their existing request pattern.
+
+## Server preflight
+
+Call `backend.check_compatibility()` once at application startup, or run:
+
+```bash
+docker compose -f integrations/enola/compose.yaml run --rm adapter \
+  --repo /repo check-server
+```
+
+This verifies the required tools and input fields against the live MCP server,
+reports its version, and caches a successful result per backend instance. Use
+`force=True` after a server deployment. Discovery is explicit so existing recall
+requests gain no extra network round trips or whole-store scans.
+
+## External Mem0 mutations
+
+After a direct update, deletion, or anchored-memory import, pass the affected
+memory IDs to `notes.sync([memory_id])`. It fetches the latest records by ID and
+transactionally updates or removes their local anchor-index entries. It makes
+no embedding, graph, or full-store query. The CLI equivalent is
+`sync --memory-id <id>`, with repeated flags for a batch of up to 1000 IDs.
+
+For reliable asynchronous reconciliation, use a durable mutation-event queue:
+include the user/repository scope and memory ID, process events with that scope's
+adapter, and acknowledge after `sync` succeeds. Out-of-order notifications fetch
+current records rather than replaying old content. Deleted records need the
+original scope in their event. Unknown changes made by other processes still
+require scheduled `reindex`; there is no automatic discovery without a change
+feed or a scan. Reconciliation does not add work to normal recall.
+
 The `repo` path is the absolute path on the Enola server. `repo_key` is the stable
 repository identity, including the organization or fork. Both user and repository
 scope are applied to queries and checked on returned records. Filters supplement
@@ -105,8 +164,18 @@ worker thread.
 ## Models and metadata-only operation
 
 `remember` uses `infer=False`, so saving exact notes skips LLM fact extraction.
-Saving and semantic recall still require embeddings. OpenAI is the Compose
-example's default provider; configure another Mem0-supported provider if desired.
+Saving and semantic recall still require embeddings. The default configuration
+uses local Ollama through its OpenAI-compatible API, with a dummy local key and
+the `nomic-embed-text:v1.5` model. The LLM
+client has an unavailable loopback endpoint so accidental inference fails;
+no chat model is downloaded. The CPU Docker setup needs latency measurement on
+your hardware; local execution is not a promise of cloud-equivalent speed.
+
+Ollama uses a separate `enola-mem0-ollama-data` volume and 768-dimensional
+collection. Previous OpenAI notes remain in `enola-mem0-data`; they are not
+automatically migrated or re-embedded. Optional OpenAI and old-store metadata
+configurations are retained in `integrations/enola/`. Use the matching
+`ENOLA_MEMORY_VOLUME` when selecting them.
 
 Graph inspection, code recall, validation, and index maintenance do not request
 embeddings. To use those commands without provider credentials:
@@ -129,8 +198,9 @@ identity is checked around operations, but calls do not pin a snapshot across
 multiple requests. Retry when a server reload is detected. A rewritten symbol
 flags a note for review; unchanged code does not establish that a note is true.
 
-Memories saved through the adapter update its index. External Mem0 edits require
-`reindex`; it refuses a partial rebuild when its configured limit is exceeded.
+Memories saved through the adapter update its index. External Mem0 edits can use
+targeted `sync`; use `reindex` when changed IDs are unknown. It refuses a partial
+rebuild when its configured limit is exceeded.
 Keep the index and write ledger together, and share them between writers. Local
 Qdrant permits one process per storage path; concurrent clients need a supported
 server-backed vector store.
@@ -142,3 +212,9 @@ Validation and recall never rewrite or delete notes.
 
 See the [integration README](https://github.com/mem0ai/mem0/tree/main/integrations/enola)
 for index migration, graph semantics, cursors, and Docker verification commands.
+
+The README also includes an opt-in real-repository evaluation with judged graph
+and semantic queries, refactoring checks, cold and warm latency, and backend call
+counts. It compares baseline and candidate builds on the same snapshot and
+corpus with zero measured latency-regression allowance by default. This is a
+measurement gate, not a claim that performance is unchanged on every workload.

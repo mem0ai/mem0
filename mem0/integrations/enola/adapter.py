@@ -158,7 +158,7 @@ class Enola:
         except (OSError, ValueError, TypeError) as error:
             raise IntegrationError(f"Cannot validate Enola artifacts: {error}") from error
 
-    def locate(self, *, locations: list[str] | None = None, stamps: list[dict] | None = None) -> dict:
+    def locate(self, *, locations=None, stamps=None, names=None) -> dict:
         before = self._read_snapshot()
         if before["snapshot_id"] != self.receipt["snapshot_id"]:
             raise IntegrationError("Snapshot changed during this operation; retry.")
@@ -167,6 +167,10 @@ class Enola:
         if stamps is not None:
             args += ["--stamps", "-"]
             payload = "".join(encoded(stamp) + "\n" for stamp in stamps)
+        if names:
+            if any("," in name for name in names):
+                raise IntegrationError("CLI symbol names cannot contain commas; use the HTTP backend.")
+            args += ["--names", ",".join(names)]
         args += locations or []
         try:
             response = json.loads(self.run(*args, payload=payload).stdout)
@@ -191,6 +195,43 @@ class Enola:
                 raise IntegrationError(f"{location}: symbol has no complete version stamp.")
             stamp = {key: symbol[key] for key in STAMP_FIELDS if key in symbol}
             anchors.append({"at": location, "file": symbol["file"], "stamp": stamp})
+        return anchors
+
+    def anchor_symbols(self, names: list[str], *, symbol_ids: list[str] | None = None) -> list[dict]:
+        """Resolve names without silently choosing a declaration from a family."""
+        if not names or any(not isinstance(name, str) or not name.strip() for name in names):
+            raise IntegrationError("Provide nonempty symbol names.")
+        names = [name.strip() for name in names]
+        rows = self.locate(names=names).get("names", [])
+        if len(rows) != len(names) or [row.get("name") for row in rows] != names:
+            raise IntegrationError("Enola returned incomplete symbol-name results.")
+        selected, used, anchors = set(symbol_ids or []), set(), []
+        for name, row in zip(names, rows):
+            symbols = row.get("symbols") or []
+            candidates = [symbol for symbol in symbols if symbol.get("id") in selected]
+            if not candidates:
+                candidates = symbols
+            if len(candidates) != 1:
+                choices = [
+                    {key: symbol.get(key) for key in ("id", "name", "file", "line", "decl_hash")} for symbol in symbols
+                ]
+                raise IntegrationError(
+                    f"{name}: choose one declaration with --symbol-id, or use --at for shared IDs. Candidates: {encoded(choices)}"
+                )
+            symbol = candidates[0]
+            if not all(symbol.get(key) for key in ("id", "repo", "name", "body_hash", "file", "line")):
+                raise IntegrationError(f"{name}: symbol has no complete version stamp or location.")
+            if symbol["id"] in selected:
+                used.add(symbol["id"])
+            anchors.append(
+                {
+                    "at": f"{symbol['file']}:{symbol['line']}",
+                    "file": symbol["file"],
+                    "stamp": {key: symbol[key] for key in STAMP_FIELDS if key in symbol},
+                }
+            )
+        if selected != used:
+            raise IntegrationError("Some --symbol-id selections did not match any requested name.")
         return anchors
 
     def neighborhood(
@@ -383,13 +424,34 @@ class CodeMemory:
                 raise IntegrationError("Mem0 returned a memory outside the requested scope.")
         return response["results"]
 
-    def remember(self, text: str, *, locations: list[str]) -> dict:
+    def remember(
+        self,
+        text: str,
+        *,
+        locations: list[str] | None = None,
+        symbols: list[str] | None = None,
+        symbol_ids: list[str] | None = None,
+        expected_snapshot_id: str | None = None,
+        expected_commit: str | None = None,
+    ) -> dict:
         if self.metadata_only:
             raise IntegrationError("remember requires embeddings and is disabled in metadata-only mode.")
-        if not text.strip() or not locations:
-            raise IntegrationError("A memory and at least one --at source location are required.")
+        if not text.strip() or not (locations or symbols):
+            raise IntegrationError("A memory and at least one --at location or --symbol name are required.")
+        if symbol_ids and not symbols:
+            raise IntegrationError("--symbol-id requires --symbol.")
         receipt = self.enola.refresh()
-        anchors = self.enola.anchor(locations)
+        if expected_snapshot_id is not None and receipt.get("snapshot_id") != expected_snapshot_id:
+            raise IntegrationError("Expected snapshot is not served; wait for indexing before saving.")
+        if expected_commit is not None:
+            git = receipt.get("git") or {}
+            if not expected_commit or git.get("commit") != expected_commit or git.get("dirty") is not False:
+                raise IntegrationError("Expected clean commit is not served; wait for indexing before saving.")
+        anchors = self.enola.anchor(locations) if locations else []
+        if symbols:
+            anchors.extend(self.enola.anchor_symbols(symbols, symbol_ids=symbol_ids))
+            # Selecting a declaration by name and location must not duplicate it.
+            anchors = list({encoded(anchor["stamp"]): anchor for anchor in anchors}.values())
         # Source lines and unrelated snapshot changes do not change the key.
         stamps = sorted((anchor["stamp"] for anchor in anchors), key=encoded)
         key = digest([self.user_id, self.repo_key, text, stamps])
@@ -613,6 +675,55 @@ class CodeMemory:
             connection.execute("BEGIN")
             return anchor_index.status(connection, self.scope)
 
+    def sync(self, memory_ids: list[str]) -> dict:
+        """Apply external update/delete notifications without scanning the store.
+
+        Call after a successful external mutation, or from a durable event worker.
+        The current record is fetched by ID; no event payload is trusted as memory
+        content. A full reindex remains necessary when changed IDs are unknown.
+        """
+        if (
+            not memory_ids
+            or len(memory_ids) > 1000
+            or any(not isinstance(key, str) or not key.strip() for key in memory_ids)
+        ):
+            raise IntegrationError("Provide between 1 and 1000 nonempty memory IDs.")
+        updated, removed = [], []
+        # Serialize with adapter writers. Remote reads failing midway roll back
+        # the entire local batch; repeat notifications are safe.
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for memory_id in sorted(set(memory_ids)):
+                item = self.memory.get(memory_id)
+                in_scope = (
+                    isinstance(item, dict)
+                    and item.get("user_id") == self.user_id
+                    and isinstance(item.get("metadata"), dict)
+                    and item["metadata"].get("enola_repo_key") == self.repo_key
+                    and item["metadata"].get("enola_source") == "enola-mem0"
+                )
+                if item is not None and (not isinstance(item, dict) or item.get("id") != memory_id):
+                    raise IntegrationError("Mem0 returned a malformed or mismatched record during sync.")
+                if in_scope:
+                    anchor_index.record(connection, self.scope, self._items({"results": [item]})[0])
+                    updated.append(memory_id)
+                else:
+                    connection.execute(
+                        "DELETE FROM anchor_links WHERE user_id=? AND repo_key=? AND memory_id=?",
+                        (*self.scope, memory_id),
+                    )
+                    changed = connection.execute(
+                        "DELETE FROM indexed_memories WHERE user_id=? AND repo_key=? AND memory_id=?",
+                        (*self.scope, memory_id),
+                    ).rowcount
+                    if changed:
+                        connection.execute(
+                            "UPDATE index_state SET revision=revision+1 WHERE user_id=? AND repo_key=?", self.scope
+                        )
+                    removed.append(memory_id)
+            connection.execute("COMMIT")
+        return {"updated": updated, "removed": removed}
+
     def reindex(self, *, limit: int = 10000) -> dict:
         if not 1 <= limit <= 1000000:
             raise IntegrationError("Reindex limit must be between 1 and 1000000.")
@@ -736,12 +847,18 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     remember = commands.add_parser("remember")
     remember.add_argument("text")
-    remember.add_argument("--at", action="append", required=True, dest="locations")
+    remember.add_argument("--at", action="append", dest="locations")
+    remember.add_argument("--symbol", action="append", dest="symbols")
+    remember.add_argument("--symbol-id", action="append", dest="symbol_ids")
+    remember.add_argument("--expected-snapshot-id")
+    remember.add_argument("--expected-commit", help="Require this full commit SHA and a clean indexed tree")
     recall = commands.add_parser("recall")
     recall.add_argument("query")
     recall.add_argument("--top-k", type=int, default=10)
     commands.add_parser("validate").add_argument("--limit", type=int, default=100)
     commands.add_parser("index-status")
+    commands.add_parser("sync").add_argument("--memory-id", action="append", required=True, dest="memory_ids")
+    commands.add_parser("check-server")
     commands.add_parser("reindex").add_argument("--limit", type=int, default=10000)
     reconcile = commands.add_parser("reconcile")
     reconcile.add_argument("key")
@@ -761,19 +878,26 @@ def main(argv: list[str] | None = None) -> int:
             graph.add_argument("--limit", type=int, default=100)
             graph.add_argument("--cursor", help="Continue an unchanged graph/index query")
     args = parser.parse_args(argv)
-    if args.command != "graph" and not all((args.repo_key, args.user_id, args.config)):
+    if args.command == "remember" and not (args.locations or args.symbols):
+        parser.error("remember requires --at or --symbol")
+    if args.command not in {"graph", "check-server"} and not all((args.repo_key, args.user_id, args.config)):
         parser.error("--repo-key, --user-id and --config are required for memory commands")
     try:
         if args.metadata_only and args.command in {"remember", "recall"}:
             raise IntegrationError(f"{args.command} requires embeddings and is disabled in metadata-only mode.")
         enola = None
-        if args.command not in {"index-status", "reindex", "reconcile"}:
+        if args.command not in {"index-status", "reindex", "reconcile", "sync"}:
             if args.backend == "http":
                 from .http import HttpEnola
 
                 enola = HttpEnola(args.repo, args.enola_url, args.token_file.read_text(encoding="utf-8"))
             else:
                 enola = Enola(args.repo, args.enola)
+        if args.command == "check-server":
+            if args.backend != "http":
+                raise IntegrationError("check-server requires the HTTP backend.")
+            print(encoded(enola.check_compatibility()))
+            return 0
         if args.command == "graph":
             enola.refresh()
             print(
@@ -802,7 +926,14 @@ def main(argv: list[str] | None = None) -> int:
                 metadata_only=args.metadata_only,
             )
             if args.command == "remember":
-                result = adapter.remember(args.text, locations=args.locations)
+                result = adapter.remember(
+                    args.text,
+                    locations=args.locations,
+                    symbols=args.symbols,
+                    symbol_ids=args.symbol_ids,
+                    expected_snapshot_id=args.expected_snapshot_id,
+                    expected_commit=args.expected_commit,
+                )
             elif args.command == "recall":
                 result = adapter.recall(args.query, top_k=args.top_k)
             elif args.command == "recall-code":
@@ -817,6 +948,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             elif args.command == "index-status":
                 result = adapter.index_status()
+            elif args.command == "sync":
+                result = adapter.sync(args.memory_ids)
             elif args.command == "reindex":
                 result = adapter.reindex(limit=args.limit)
             elif args.command == "reconcile":

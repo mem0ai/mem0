@@ -4,8 +4,9 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from mem0.integrations.enola.adapter import CodeMemory, IntegrationError
+from mem0.integrations.enola.adapter import CodeMemory, Enola, IntegrationError
 
 STAMP = {
     "id": "a" * 32,
@@ -17,6 +18,8 @@ STAMP = {
 
 
 class FakeEnola:
+    anchor_symbols = Enola.anchor_symbols
+
     def __init__(self):
         self.anchors = [{"at": "billing.py:2", "file": "billing.py", "stamp": copy.deepcopy(STAMP)}]
         self.status = "current"
@@ -30,7 +33,10 @@ class FakeEnola:
     def anchor(self, locations):
         return copy.deepcopy(self.anchors)
 
-    def locate(self, *, stamps):
+    def locate(self, *, stamps=None, names=None):
+        if names:
+            symbols = [{**anchor["stamp"], "file": anchor["file"], "line": 2} for anchor in self.anchors]
+            return {"names": [{"name": name, "symbols": copy.deepcopy(symbols)} for name in names]}
         self.calls.append(stamps)
         return {"stamps": [{"stamp": stamp, "status": self.status} for stamp in stamps]}
 
@@ -79,6 +85,85 @@ class FakeMemory:
 
 
 class AdapterTests(unittest.TestCase):
+    def test_freshness_guard_keeps_the_existing_io_budget(self):
+        budgets = []
+        for expected in (None, "snapshot-1"):
+            with (
+                patch.object(self.enola, "refresh", wraps=self.enola.refresh) as refresh,
+                patch.object(self.enola, "anchor", wraps=self.enola.anchor) as anchor,
+                patch.object(self.memory, "get_all", wraps=self.memory.get_all) as reads,
+                patch.object(self.memory, "add", wraps=self.memory.add) as writes,
+            ):
+                self.adapter.remember(str(expected), locations=["billing.py:2"], expected_snapshot_id=expected)
+                budgets.append((refresh.call_count, anchor.call_count, reads.call_count, writes.call_count))
+        self.assertEqual(budgets[0], budgets[1])
+
+    def test_freshness_mismatch_rejects_before_anchoring_or_memory_access(self):
+        for expectation in ({"expected_commit": "wrong"}, {"expected_snapshot_id": "wrong"}):
+            with self.subTest(expectation=expectation), patch.object(self.enola, "anchor") as anchor:
+                with patch.object(self.memory, "get_all", side_effect=AssertionError("Unexpected memory scan")):
+                    with self.assertRaisesRegex(IntegrationError, "Expected"):
+                        self.adapter.remember("Note", locations=["billing.py:2"], **expectation)
+                anchor.assert_not_called()
+        self.assertEqual(self.memory.add_count, 0)
+
+    def test_commit_expectation_requires_clean_snapshot(self):
+        self.enola.receipt["git"]["dirty"] = True
+        with self.assertRaisesRegex(IntegrationError, "clean commit"):
+            self.adapter.remember("Note", locations=["billing.py:2"], expected_commit="abc")
+        saved = self.adapter.remember("Note", locations=["billing.py:2"], expected_snapshot_id="snapshot-1")
+        self.assertTrue(saved["id"])
+
+    def test_symbol_name_save_and_explicit_ambiguity_selection(self):
+        saved = self.adapter.remember("Note", symbols=["billing.retry"], expected_commit="abc")
+        self.assertTrue(saved["id"])
+        other = copy.deepcopy(self.enola.anchors[0])
+        other["stamp"]["id"], other["file"] = "other", "other.py"
+        self.enola.anchors.append(other)
+        with self.assertRaisesRegex(IntegrationError, "choose one declaration"):
+            self.adapter.remember("Ambiguous", symbols=["retry"])
+        selected = self.adapter.remember("Selected", symbols=["retry"], symbol_ids=["other"])
+        item = self.memory.get(selected["id"])
+        self.assertEqual(json.loads(item["metadata"]["enola_anchors"])[0]["stamp"]["id"], "other")
+
+    def test_shared_id_declarations_require_a_location(self):
+        self.enola.anchors.append(copy.deepcopy(self.enola.anchors[0]))
+        with self.assertRaisesRegex(IntegrationError, "use --at"):
+            self.adapter.remember("Ambiguous", symbols=["retry"], symbol_ids=[STAMP["id"]])
+
+    def test_sync_applies_external_anchor_updates_and_deletes_without_scanning(self):
+        saved = self.save()
+        item = self.memory.items[0]
+        anchors = json.loads(item["metadata"]["enola_anchors"])
+        anchors[0]["stamp"]["id"] = "external"
+        item["metadata"]["enola_anchors"] = json.dumps(anchors)
+        self.enola.nodes = [{"id": "external", "name": "external", "depth": 0}]
+        with patch.object(self.memory, "get_all", side_effect=AssertionError("Unexpected scan")):
+            self.assertEqual(self.adapter.sync([saved["id"]])["updated"], [saved["id"]])
+            self.assertEqual(self.adapter.recall_code(["billing.py:2"])["results"][0]["id"], saved["id"])
+            self.memory.items.clear()
+            self.assertEqual(self.adapter.sync([saved["id"]])["removed"], [saved["id"]])
+            self.assertEqual(self.adapter.recall_code(["billing.py:2"])["missing_memories"], [])
+        self.assertEqual(self.adapter.index_status()["indexed_memories"], 0)
+
+    def test_sync_is_atomic_and_does_not_mix_scopes(self):
+        first = self.save()
+        second = self.save(text="Another note")
+        self.memory.items[0]["user_id"] = "other-user"
+        original = self.memory.get
+
+        def fail_second(memory_id):
+            if memory_id == second["id"]:
+                raise TimeoutError("Remote failure")
+            return original(memory_id)
+
+        with patch.object(self.memory, "get", side_effect=fail_second):
+            with self.assertRaises(TimeoutError):
+                self.adapter.sync([first["id"], second["id"]])
+        self.assertEqual(self.adapter.index_status()["indexed_memories"], 2)
+        self.adapter.sync([first["id"]])
+        self.assertEqual(self.adapter.index_status()["indexed_memories"], 1)
+
     def test_metadata_only_rejects_embedding_operations_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
             memory = FakeMemory()

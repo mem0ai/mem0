@@ -91,6 +91,11 @@ class HttpIntegrationTests(test_integration.IntegrationTests):
         with self.assertRaises(IntegrationError):
             HttpEnola(self.repo, self.url, "wrong" * 16, timeout=2).refresh()
 
+    def test_real_server_compatibility_preflight(self):
+        backend = HttpEnola(self.repo, self.url, "a" * 64)
+        self.assertTrue(backend.check_compatibility()["compatible"])
+        self.assertTrue(backend.check_compatibility()["cached"])
+
     def test_client_refresh_does_not_regenerate_the_snapshot(self):
         receipt = self.repo / ".enola/receipt.json"
         previous = receipt.read_bytes()

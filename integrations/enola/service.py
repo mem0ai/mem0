@@ -1,16 +1,51 @@
 """Docker-only service lifecycle: bootstrap, index, serve, and authenticated health."""
 
+import json
 import os
 import secrets
 import sys
 import time
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 from mem0.integrations.enola import Enola
 
 
+def prepare_ollama():
+    """Pull and warm the pinned embedding model once, outside application reads."""
+    model = "nomic-embed-text:v1.5"
+
+    def post(path, payload, timeout):
+        request = Request(
+            "http://ollama:11434" + path,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+
+    with urlopen("http://ollama:11434/api/tags", timeout=10) as response:
+        installed = json.load(response).get("models", [])
+    if not any(item.get("name") == model or item.get("model") == model for item in installed):
+        result = post("/api/pull", {"model": model, "stream": False}, 1800)
+        if result.get("status") != "success":
+            raise RuntimeError(f"Ollama model download failed: {result}")
+    result = post(
+        "/v1/embeddings",
+        {"model": model, "input": ["Enola embedding readiness"], "dimensions": 768, "encoding_format": "float"},
+        120,
+    )
+    vectors = result.get("data") or []
+    if len(vectors) != 1 or len(vectors[0].get("embedding", [])) != 768:
+        raise RuntimeError("Ollama returned unexpected embedding dimensions; expected 768.")
+    print(f"Ollama ready: {model}, 768 dimensions. No inference model is required.")
+
+
 def main():
     command = sys.argv[1]
+    if command == "prepare-ollama":
+        prepare_ollama()
+        return
     repo = os.environ.get("ENOLA_REPO", "/repo")
     token_file = Path(os.environ.get("ENOLA_TOKEN_FILE", "/run/enola/token"))
     if command == "health":
