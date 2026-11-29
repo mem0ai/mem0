@@ -360,7 +360,8 @@
                       "integrations/langchain-tools",
                       "integrations/agentops",
                       "integrations/respan",
-                      "integrations/raycast"
+                      "integrations/raycast",
+                      "integrations/enola"
                     ]
                   }
                 ]

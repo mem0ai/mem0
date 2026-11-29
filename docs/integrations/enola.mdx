@@ -1,0 +1,58 @@
+---
+title: Enola
+description: "Import Enola architecture snapshots into Mem0."
+icon: code
+---
+
+[Enola](https://github.com/enola-labs/enola) extracts architecture from repositories.
+This optional Python integration imports its facts, findings, flows, and provenance
+into Mem0 OSS. Your application supplies a configured `Memory` instance and chooses
+its models and storage. Hosted `MemoryClient` is not supported.
+
+## Import
+
+After a release containing this integration, install `mem0ai[enola]`.
+From a checkout, run `hatch env create enola`. The extra includes Enola CLI 0.5.4.
+
+```python
+from mem0.integrations.enola import EnolaImporter
+
+# memory is your application's configured mem0.Memory instance.
+architecture = EnolaImporter(memory, user_id="alice", repo_key="github.com/acme/api")
+architecture.import_repository("/path/to/api")
+
+# Or read artifacts produced by an existing indexing job.
+architecture.import_snapshot("/path/to/api/.enola")
+
+results = memory.search("Where are retries handled?", filters=architecture.filters())
+```
+
+`import_repository` also accepts an Enola cluster YAML file containing `repos:`
+paths. Use a stable `repo_key` for the cluster. Enola resolves cross-repository
+relationships; the importer preserves repository labels and target identities.
+Add generated `.enola/` artifacts to your repository's `.gitignore`.
+
+## Storage and updates
+
+Each fact identity becomes a Mem0 memory, with related declarations grouped together.
+Findings and flows are separate memories. A provenance record retains the full
+receipt, including extraction-quality signals. Metadata includes `enola_id`,
+`enola_kind`, `enola_snapshot_id`, and `enola_data` (JSON containing the original
+records and typed relationships). Unresolved targets stay unresolved.
+
+Mem0 stores and retrieves these records; the integration adds no graph database
+or traversal service. Imports use `infer=False` to preserve Enola's evidence and
+use your configured embedding provider. Reimports update existing memories by
+identity. Unchanged text needs no new embedding. Enola identities remain stable
+while repository label, kind, name, and file remain stable.
+
+`prune=True` explicitly removes imported records absent from the new snapshot,
+within the same user/repository scope, after writes succeed. The default retains
+them. Imports validate artifact versions, shapes, counts, and hashes before any
+write. The default import limit is 100,000 records; exceeding it aborts before
+mutation. Increase `limit` for larger snapshots.
+
+Serialize imports for each scope: Mem0's public APIs do not provide an atomic
+snapshot transaction or concurrent upsert. A failed import may be partial; inspect
+Mem0 before retrying an uncertain write. No automatic retry runs. Provenance dates
+the imported evidence; it does not guarantee the working tree is still unchanged.
