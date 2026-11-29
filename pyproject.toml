@@ -25,6 +25,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+enola = [
+    "enola-cli==0.5.4",
+    "mcp==1.26.0",
+]
 nlp = [
     "spacy>=3.7.0",
 ]
@@ -137,6 +141,21 @@ features = [
 [tool.hatch.envs.default]
 features = [
   "dev",
+]
+
+[tool.hatch.envs.enola]
+features = ["enola", "test", "dev"]
+
+[tool.hatch.envs.enola.scripts]
+test = "pytest tests/integrations/enola {args}"
+lint = [
+    "ruff check mem0/integrations tests/integrations/enola integrations/enola/service.py",
+    "ruff format --check mem0/integrations tests/integrations/enola integrations/enola/service.py",
+    "isort --check-only mem0/integrations tests/integrations/enola integrations/enola/service.py",
+]
+format = [
+    "isort mem0/integrations tests/integrations/enola integrations/enola/service.py",
+    "ruff format mem0/integrations tests/integrations/enola integrations/enola/service.py",
 ]
 
 [tool.hatch.envs.default.scripts]

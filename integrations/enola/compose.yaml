@@ -1,0 +1,71 @@
+name: enola-mem0
+
+x-runtime: &runtime
+  image: enola-mem0
+  build:
+    context: ../..
+    dockerfile: integrations/enola/Dockerfile
+    target: runtime
+
+x-enola-environment: &enola-environment
+  ENOLA_REPO: /repo
+  ENOLA_TOKEN_FILE: /run/enola/token
+
+services:
+  bootstrap:
+    <<: *runtime
+    entrypoint: [hatch, run, 'enola:python', /app/integrations/enola/service.py, bootstrap]
+    environment: *enola-environment
+    volumes:
+      - ${REPO_DIR:?Set REPO_DIR to the repository clone}:/repo
+      - enola-tokens:/run/enola
+
+  enola:
+    <<: *runtime
+    entrypoint: [hatch, run, 'enola:python', /app/integrations/enola/service.py, serve]
+    environment: *enola-environment
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - ${REPO_DIR:?Set REPO_DIR to the repository clone}:/repo:ro
+      - enola-tokens:/run/enola:ro
+    healthcheck:
+      test: [CMD, hatch, run, 'enola:python', /app/integrations/enola/service.py, health]
+      interval: 5s
+      timeout: 10s
+      start_period: 60s
+      retries: 12
+
+  indexer:
+    <<: *runtime
+    entrypoint: [hatch, run, 'enola:python', /app/integrations/enola/service.py, index]
+    environment:
+      <<: *enola-environment
+      ENOLA_INDEX_INTERVAL: ${ENOLA_INDEX_INTERVAL:-5}
+    depends_on:
+      enola:
+        condition: service_healthy
+    volumes:
+      - ${REPO_DIR:?Set REPO_DIR to the repository clone}:/repo
+
+  adapter:
+    <<: *runtime
+    profiles: [client]
+    environment:
+      ENOLA_URL: http://enola:7341/mcp
+      ENOLA_TOKEN_FILE: /run/enola/token
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MEM0_METADATA_ONLY: ${MEM0_METADATA_ONLY:-0}
+    depends_on:
+      enola:
+        condition: service_healthy
+    volumes:
+      - enola-tokens:/run/enola:ro
+      - memory-data:/data
+      - ${MEM0_CONFIG:-./mem0-config.json}:/config.json:ro
+
+volumes:
+  enola-tokens:
+  memory-data:
+    name: enola-mem0-data

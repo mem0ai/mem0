@@ -1,0 +1,23 @@
+{
+  "vector_store": {
+    "provider": "qdrant",
+    "config": {
+      "collection_name": "enola_memories",
+      "path": "/data/qdrant",
+      "embedding_model_dims": 1536,
+      "on_disk": true
+    }
+  },
+  "embedder": {
+    "provider": "openai",
+    "config": {
+      "model": "text-embedding-3-small",
+      "embedding_dims": 1536
+    }
+  },
+  "llm": {
+    "provider": "openai",
+    "config": {"model": "gpt-5-mini"}
+  },
+  "history_db_path": "/data/history.sqlite"
+}

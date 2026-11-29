@@ -1,0 +1,144 @@
+---
+title: Enola
+description: "Link Mem0 OSS memories to code symbols, recall notes through a code graph, and check whether their code changed."
+icon: code
+---
+
+[Enola](https://github.com/enola-labs/enola) supplies code identities, graph
+traversal, and version checks. Mem0 stores the notes and handles semantic search.
+The integration adds a scoped SQLite index to retrieve memories by their
+relationship to code without embedding a query.
+
+<Note>
+This integration targets self-hosted Mem0 OSS (`Memory`), not the hosted
+`MemoryClient`. It is opt-in: importing Mem0 does not launch an Enola server or
+enable code-linked memory. The installation extra becomes available when a Mem0
+release containing this integration is published.
+</Note>
+
+## Install
+
+From a Mem0 checkout containing this integration:
+
+```bash
+hatch env create enola
+hatch run enola:python -m mem0.integrations.enola --help
+```
+
+After release, install `mem0ai[enola]` to include the Enola executable and MCP
+client alongside the SDK. The initial compatibility target is Enola 0.5.4 and
+MCP Python SDK 1.26.0. Existing Mem0 installations gain neither dependency until
+the optional extra is selected.
+
+## Start Enola in Docker
+
+From the Mem0 repository root, use a regular Git clone as the indexed repository:
+
+```bash
+export REPO_DIR=/absolute/path/to/payments
+export OPENAI_API_KEY=your-key
+docker compose -f integrations/enola/compose.yaml up --build --wait
+```
+
+The initial job generates a private token and indexes the repository. A resident
+Enola server handles graph queries over authenticated MCP Streamable HTTP. A
+separate indexer refreshes artifacts after source changes; the server reloads
+completed snapshots. No port is published to the host. Add `.enola/` to the
+indexed repository's `.gitignore`.
+
+Save a note attached to an actual symbol in the repository:
+
+```bash
+docker compose -f integrations/enola/compose.yaml run --rm adapter \
+  --repo /repo --repo-key github.com/acme/payments --user-id alice \
+  --config /config.json remember --at billing.py:1 'Retry returns two attempts.'
+```
+
+Use the same global arguments with `validate`, `recall 'retry policy'`, or
+`recall-code --at billing.py:1 --max-depth 2`. Graph recall ranks candidates by
+distance, validates their code stamps, and exposes pagination and truncation.
+
+To inspect the graph without constructing a Mem0 instance or configuring a model:
+
+```bash
+docker compose -f integrations/enola/compose.yaml run --rm adapter \
+  --repo /repo graph --at billing.py:1 --direction both --max-depth 2
+```
+
+## Python API
+
+Inside an application that can reach an Enola server:
+
+```python
+import json
+from pathlib import Path
+
+from mem0 import Memory
+from mem0.integrations.enola import CodeMemory, HttpEnola
+
+config = json.loads(Path("/config.json").read_text())
+token = Path("/run/enola/token").read_text()
+backend = HttpEnola("/repo", "http://enola:7341/mcp", token)
+notes = CodeMemory(
+    Memory.from_config(config),
+    backend,
+    user_id="alice",
+    repo_key="github.com/acme/payments",
+    ledger="/data/writes.sqlite",
+)
+saved = notes.remember("Retry returns two attempts.", locations=["billing.py:1"])
+related = notes.recall_code(["billing.py:1"], max_depth=2)
+checks = notes.validate(limit=100)
+```
+
+The `repo` path is the absolute path on the Enola server. `repo_key` is the stable
+repository identity, including the organization or fork. Both user and repository
+scope are applied to queries and checked on returned records. Filters supplement
+the store's access controls.
+
+For standalone operation, replace `HttpEnola` with `Enola("/repo")`, or select
+`--backend cli`. This requires a local repository and the Enola executable. It
+generates and validates artifacts before querying them. HTTP clients only read
+the served graph. Async applications should offload the synchronous adapter to a
+worker thread.
+
+## Models and metadata-only operation
+
+`remember` uses `infer=False`, so saving exact notes skips LLM fact extraction.
+Saving and semantic recall still require embeddings. OpenAI is the Compose
+example's default provider; configure another Mem0-supported provider if desired.
+
+Graph inspection, code recall, validation, and index maintenance do not request
+embeddings. To use those commands without provider credentials:
+
+```bash
+export MEM0_CONFIG=./mem0-config-metadata-only.json
+export MEM0_METADATA_ONLY=1
+```
+
+The metadata-only configuration opens the same local collection with unavailable
+model endpoints. The explicit flag rejects writes and semantic recall before
+backend requests. In Python, set `metadata_only=True` on `CodeMemory`. Existing
+saved notes are required for useful memory recall; graph inspection also works
+against a repository with no notes.
+
+## Freshness and recovery
+
+Checks describe the served snapshot, which can lag filesystem edits. Snapshot
+identity is checked around operations, but calls do not pin a snapshot across
+multiple requests. Retry when a server reload is detected. A rewritten symbol
+flags a note for review; unchanged code does not establish that a note is true.
+
+Memories saved through the adapter update its index. External Mem0 edits require
+`reindex`; it refuses a partial rebuild when its configured limit is exceeded.
+Keep the index and write ledger together, and share them between writers. Local
+Qdrant permits one process per storage path; concurrent clients need a supported
+server-backed vector store.
+
+An interrupted write stays pending until reconciled. `reconcile <key>` checks
+Mem0 without retransmitting. Use `--confirm-absent` only after independently
+confirming the write did not occur; this clears the marker without sending.
+Validation and recall never rewrite or delete notes.
+
+See the [integration README](https://github.com/mem0ai/mem0/tree/main/integrations/enola)
+for index migration, graph semantics, cursors, and Docker verification commands.

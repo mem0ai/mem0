@@ -16,6 +16,7 @@ Agent and editor integrations. Most packages are self-contained; coding-agent pl
 | `n8n-nodes-mem0/` | `@mem0/n8n-nodes-mem0` | tsc | ESLint (n8n-nodes-base) | none |
 | `zapier-mem0/` | `@mem0/zapier` | tsc | none | offline unit tests + `zapier validate` |
 | `mem0-strands/` | `mem0-strands` (PyPI) | hatch | Ruff + mypy | pytest |
+| `enola/` | `mem0ai[enola]` (SDK optional extra) | hatch | ruff + isort | pytest in Docker; see README |
 
 pnpm for TypeScript packages except `opencode-plugin/` (Bun). `mem0-strands/` uses Python/pip/hatch. Never npm or yarn.
 

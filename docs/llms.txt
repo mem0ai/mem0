@@ -294,6 +294,7 @@ If the user is on a pre-current major (Python < 2, TS < 3, or a Platform call st
 - [AgentOps](https://docs.mem0.ai/integrations/agentops) [Both]: Use when tracking agent observability with memory metadata.
 - [Respan](https://docs.mem0.ai/integrations/respan) [OSS]: Use when monitoring Mem0 with Respan (formerly Keywords AI) LLM observability.
 - [Raycast](https://docs.mem0.ai/integrations/raycast) [Platform]: Use when the user wants quick memory access via Raycast.
+- [Enola](https://docs.mem0.ai/integrations/enola) [OSS]: Use when the user wants memories linked to code symbols, graph-based recall, and checks for changed code with Enola.
 
 ## Cookbooks
 
