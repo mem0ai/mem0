@@ -11,6 +11,10 @@ from mem0.configs.prompts import (
 
 logger = logging.getLogger(__name__)
 
+_CODE_BLOCK_RE = re.compile(r"^```[a-zA-Z0-9]*\n([\s\S]*?)\n```$")
+_THINK_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL)
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+
 
 def get_fact_retrieval_messages(message, is_agent_memory=False):
     """Get fact retrieval messages based on the memory type.
@@ -49,8 +53,7 @@ def ensure_json_instruction(system_prompt, user_prompt):
     Returns:
         tuple: (system_prompt, user_prompt) with JSON instruction added if needed
     """
-    combined = (system_prompt + user_prompt).lower()
-    if "json" not in combined:
+    if "json" not in system_prompt.lower() and "json" not in user_prompt.lower():
         system_prompt += (
             "\n\nYou must return your response in valid JSON format "
             "with a 'facts' key containing an array of strings."
@@ -128,10 +131,14 @@ def remove_code_blocks(content: str) -> str:
         content = "".join(parts)
     if not isinstance(content, str):
         return ""
-    pattern = r"^```[a-zA-Z0-9]*\n([\s\S]*?)\n```$"
-    match = re.match(pattern, content.strip())
-    match_res=match.group(1).strip() if match else content.strip()
-    return re.sub(r"<think>.*?</think>", "", match_res, flags=re.DOTALL).strip()
+    stripped = content.strip()
+    if "```" not in stripped and "<think>" not in stripped:
+        return stripped
+    match = _CODE_BLOCK_RE.match(stripped)
+    match_res = match.group(1).strip() if match else stripped
+    if "<think>" not in match_res:
+        return match_res
+    return _THINK_RE.sub("", match_res).strip()
 
 
 
@@ -142,7 +149,7 @@ def extract_json(text):
     If that also fails, returns the text as-is.
     """
     text = text.strip()
-    match = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    match = _JSON_FENCE_RE.search(text) if "```" in text else None
     if match:
         json_str = match.group(1)
     else:
