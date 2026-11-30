@@ -120,7 +120,7 @@ print(response.choices[0].message.content)
 
 ## Best practices
 
-1. **Scope context intentionally:** Pass identifiers only when you want conversations to persist; skip them for one-off calls.
+1. **Scope context intentionally:** Always provide at least one identifier. Use a stable `user_id` or `agent_id` for persistent context, or a unique `run_id` for one-off calls.
 2. **Log memory usage:** Inspect `response.metadata.memories` (if enabled) to see which facts the model recalled.
 3. **Reuse middleware:** Point your existing OpenAI client wrappers to the Mem0 proxy URL to avoid code drift.
 4. **Handle fallbacks:** Keep a code path for plain OpenAI calls in case Mem0 is unavailable, then resync memory later.
