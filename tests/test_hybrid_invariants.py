@@ -3,6 +3,7 @@
 Deterministic (seeded) checks that optimizations preserve the exact
 public contracts: ordering, ranges, idempotence, and round-trips.
 """
+
 import random
 
 import pytest
@@ -27,9 +28,7 @@ def test_normalize_bm25_monotonic_and_bounded():
 
 
 def test_score_and_rank_matches_full_sort_reference():
-    results = [
-        {"id": str(i), "score": _rng.random(), "payload": {"i": i}} for i in range(300)
-    ]
+    results = [{"id": str(i), "score": _rng.random(), "payload": {"i": i}} for i in range(300)]
     bm25 = {str(i): _rng.random() for i in range(0, 300, 2)}
     entity = {str(i): _rng.random() / 2 for i in range(0, 300, 5)}
     expected = score_and_rank(results, bm25, entity, threshold=0.05, top_k=300)
@@ -68,7 +67,7 @@ def test_parse_messages_skips_unknown_roles_and_none():
     "raw,expected",
     [
         ("plain text", "plain text"),
-        ("```json\n{\"a\": 1}\n```", '{"a": 1}'),
+        ('```json\n{"a": 1}\n```', '{"a": 1}'),
         ("<think>hidden</think>shown", "shown"),
         ("  padded  ", "padded"),
     ],

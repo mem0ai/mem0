@@ -14,10 +14,7 @@ class TestSQLiteManager:
 
     def test_lookup_indexes_exist(self, memory_manager):
         names = {
-            row[0]
-            for row in memory_manager.connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='index'"
-            )
+            row[0] for row in memory_manager.connection.execute("SELECT name FROM sqlite_master WHERE type='index'")
         }
         assert "idx_history_memory_id" in names
         assert "idx_messages_scope_created" in names

@@ -119,9 +119,7 @@ class SQLiteManager:
                     )
                 """
                 )
-                self.connection.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_history_memory_id ON history (memory_id)"
-                )
+                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_history_memory_id ON history (memory_id)")
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")
@@ -145,8 +143,7 @@ class SQLiteManager:
                 """
                 )
                 self.connection.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_messages_scope_created "
-                    "ON messages (session_scope, created_at)"
+                    "CREATE INDEX IF NOT EXISTS idx_messages_scope_created ON messages (session_scope, created_at)"
                 )
                 self.connection.execute("COMMIT")
             except Exception as e:
