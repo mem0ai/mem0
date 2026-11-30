@@ -59,7 +59,8 @@ def ensure_json_instruction(system_prompt, user_prompt):
 
 
 def parse_messages(messages):
-    response = ""
+    parts = []
+    append = parts.append
     for msg in messages:
         role = msg.get("role")
         content = msg.get("content")
@@ -67,13 +68,9 @@ def parse_messages(messages):
         # messages that carry `tool_calls` but no `content` key).
         if content is None:
             continue
-        if role == "system":
-            response += f"system: {content}\n"
-        elif role == "user":
-            response += f"user: {content}\n"
-        elif role == "assistant":
-            response += f"assistant: {content}\n"
-    return response
+        if role in ("system", "user", "assistant"):
+            append(f"{role}: {content}\n")
+    return "".join(parts)
 
 
 def format_entities(entities):
