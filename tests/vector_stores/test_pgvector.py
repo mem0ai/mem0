@@ -2392,6 +2392,11 @@ class TestBuildFilterConditions(unittest.TestCase):
         self.assertIn("payload->>%s = %s", conditions[0])
         self.assertEqual(params, ["user_id", "alice"])
 
+    def test_explicit_none_matches_json_null(self):
+        conditions, params = _build_filter_conditions({"optional_note": None})
+        self.assertEqual(conditions, ["payload->%s = %s::jsonb"])
+        self.assertEqual(params, ["optional_note", "null"])
+
     def test_multiple_equalities(self):
         conditions, params = _build_filter_conditions({"user_id": "alice", "agent_id": "bot1"})
         self.assertEqual(len(conditions), 2)

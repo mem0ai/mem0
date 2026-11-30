@@ -110,11 +110,15 @@ def _build_filter_conditions(filters):
             conditions.append("payload->>%s = ANY(%s)")
             params.extend([key, [str(v) for v in value]])
         else:
-            conditions.append("payload->>%s = %s")
-            if isinstance(value, bool):
+            if value is None:
+                conditions.append("payload->%s = %s::jsonb")
                 params.extend([key, json.dumps(value)])
             else:
-                params.extend([key, str(value)])
+                conditions.append("payload->>%s = %s")
+                if isinstance(value, bool):
+                    params.extend([key, json.dumps(value)])
+                else:
+                    params.extend([key, str(value)])
 
     return conditions, params
 
