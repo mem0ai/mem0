@@ -348,8 +348,9 @@ class SQLiteManager:
                 raise
 
     def close(self) -> None:
-        if self.connection:
-            self.connection.close()
+        connection = getattr(self, "connection", None)
+        if connection:
+            connection.close()
             self.connection = None
 
     def __del__(self):

@@ -22,6 +22,11 @@ class TestSQLiteManager:
         assert "idx_history_memory_id" in names
         assert "idx_messages_scope_created" in names
 
+    def test_close_tolerates_partial_construction(self):
+        manager = object.__new__(SQLiteManager)
+        manager.close()  # no connection attribute yet: must not raise
+        del manager  # __del__ path also uses close()
+
     @pytest.fixture
     def temp_db_path(self):
         """Create temporary database file."""

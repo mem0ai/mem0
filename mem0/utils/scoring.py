@@ -27,7 +27,9 @@ def get_bm25_params(query: str, *, lemmatized: Optional[str] = None) -> tuple:
         from mem0.utils.lemmatization import lemmatize_for_bm25
 
         lemmatized = lemmatize_for_bm25(query)
-    num_terms = len(lemmatized.split()) if lemmatized else 1
+    # Only the 3/6/9/15 thresholds matter, so cap the split work:
+    # split(None, 15) yields at most 16 parts, enough to pick a bucket.
+    num_terms = len(lemmatized.split(None, 15)) if lemmatized else 1
 
     if num_terms <= 3:
         return 5.0, 0.7
