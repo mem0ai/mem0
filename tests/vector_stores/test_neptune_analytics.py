@@ -445,3 +445,23 @@ class TestNeptuneAnalyticsSearchSimilarityScore:
 
         assert got.score is None
         assert listed[0].score is None
+
+    def test_search_scores_rank_and_survive_threshold_in_score_and_rank(self, monkeypatch):
+        """Downstream score_and_rank must keep exact matches and rank nearest-first (#7068)."""
+        from mem0.utils.scoring import score_and_rank
+
+        vec = self._make_vec(monkeypatch)
+        raw_rows = [
+            {"n": {"~id": "exact", "~properties": {"data": "exact match", "label": "MEM0_VECTOR_scores"}}, "score": 0.0},
+            {"n": {"~id": "near", "~properties": {"data": "near match", "label": "MEM0_VECTOR_scores"}}, "score": 0.25},
+            {"n": {"~id": "far", "~properties": {"data": "far match", "label": "MEM0_VECTOR_scores"}}, "score": 3.0},
+        ]
+        monkeypatch.setattr(vec, "execute_query", lambda *args, **kwargs: raw_rows)
+
+        results = [r.model_dump() for r in vec.search(query="test", vectors=[0.1, 0.2], top_k=3)]
+
+        ranked_low_thresh = score_and_rank(results, {}, {}, threshold=0.1, top_k=3)
+        assert [r["id"] for r in ranked_low_thresh] == ["exact", "near", "far"]
+
+        ranked_high_thresh = score_and_rank(results, {}, {}, threshold=0.5, top_k=3)
+        assert [r["id"] for r in ranked_high_thresh] == ["exact", "near"]
