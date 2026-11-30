@@ -106,6 +106,13 @@ class TestScoreAndRank:
         scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=5)
         assert len(scored) == 5
 
+    def test_top_k_ties_keep_input_order_and_best_scores_win(self):
+        results = [
+            {"id": str(i), "score": (i % 7) / 10.0, "payload": {}} for i in range(200)
+        ]
+        scored = score_and_rank(results, {}, {}, threshold=0.0, top_k=5)
+        assert [r["id"] for r in scored] == ["6", "13", "20", "27", "34"]
+
     def test_adaptive_divisor_semantic_only(self):
         results = [{"id": "a", "score": 0.8, "payload": {}}]
         scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)

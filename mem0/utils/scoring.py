@@ -9,6 +9,7 @@ Provides:
 
 from __future__ import annotations
 
+import heapq
 import math
 from typing import Any, Dict, List, Optional
 
@@ -117,7 +118,7 @@ def score_and_rank(
         if semantic_score < threshold:
             continue
 
-        mem_id_str = str(mem_id)
+        mem_id_str = mem_id if type(mem_id) is str else str(mem_id)
         bm25_score = bm25_scores.get(mem_id_str, 0.0)
         entity_boost = entity_boosts.get(mem_id_str, 0.0)
 
@@ -141,5 +142,9 @@ def score_and_rank(
             }
         scored.append(scored_result)
 
+    if 0 < top_k < len(scored):
+        # nlargest is O(n log k); a full sort wastes time when the
+        # caller only keeps a handful of many candidates.
+        return heapq.nlargest(top_k, scored, key=lambda x: x["score"])
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored[:top_k]
