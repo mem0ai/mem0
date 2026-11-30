@@ -119,6 +119,9 @@ class SQLiteManager:
                     )
                 """
                 )
+                self.connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_history_memory_id ON history (memory_id)"
+                )
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")
@@ -140,6 +143,10 @@ class SQLiteManager:
                         created_at DATETIME
                     )
                 """
+                )
+                self.connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_messages_scope_created "
+                    "ON messages (session_scope, created_at)"
                 )
                 self.connection.execute("COMMIT")
             except Exception as e:
@@ -261,12 +268,12 @@ class SQLiteManager:
             try:
                 self.connection.execute("BEGIN")
                 now = datetime.now(timezone.utc).isoformat()
-                for message in messages:
-                    self.connection.execute(
-                        """
-                        INSERT INTO messages (id, session_scope, role, content, name, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                self.connection.executemany(
+                    """
+                    INSERT INTO messages (id, session_scope, role, content, name, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
+                    [
                         (
                             str(uuid.uuid4()),
                             session_scope,
@@ -274,8 +281,10 @@ class SQLiteManager:
                             message.get("content"),
                             message.get("name"),
                             now,
-                        ),
-                    )
+                        )
+                        for message in messages
+                    ],
+                )
                 # Evict old messages beyond the most recent 10 for this scope.
                 # Wrapped in a derived table to force SQLite to materialize the
                 # ORDER BY before the outer NOT IN evaluates it.

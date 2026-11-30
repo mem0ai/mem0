@@ -12,6 +12,16 @@ from mem0.memory.storage import SQLiteManager
 class TestSQLiteManager:
     """Comprehensive test cases for SQLiteManager class."""
 
+    def test_lookup_indexes_exist(self, memory_manager):
+        names = {
+            row[0]
+            for row in memory_manager.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_history_memory_id" in names
+        assert "idx_messages_scope_created" in names
+
     @pytest.fixture
     def temp_db_path(self):
         """Create temporary database file."""
