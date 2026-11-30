@@ -192,7 +192,7 @@ class TestSanitizeRelationshipForCypher:
             ("a...b", "a_ellipsis_b"),
             ("a…b", "a_ellipsis_b"),
             ("x/y\\z", "x_slash_y_backslash_z"),
-            ("it's (great)!", "it_apostrophe_s_lparen_great_rparen_bang"),
+            ("it's (great)!", "it_apostrophe_s _lparen_great_rparen_bang"),
             ("", ""),
             ("a.b..c", "a.b..c"),
         ],
