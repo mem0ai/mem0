@@ -184,6 +184,23 @@ class TestRemoveSpacesFromEntities:
         assert f == "a/b"
 
 
+class TestSanitizeRelationshipForCypher:
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("works-at", "works_at"),
+            ("a...b", "a_ellipsis_b"),
+            ("a…b", "a_ellipsis_b"),
+            ("x/y\\z", "x_slash_y_backslash_z"),
+            ("it's (great)!", "it_apostrophe_s_lparen_great_rparen_bang"),
+            ("", ""),
+            ("a.b..c", "a.b..c"),
+        ],
+    )
+    def test_exact_outputs(self, raw, expected):
+        assert sanitize_relationship_for_cypher(raw) == expected
+
+
 class TestProcessTelemetryFilters:
     def test_none_filters_returns_empty_list_and_dict(self):
         assert process_telemetry_filters(None) == ([], {})

@@ -247,8 +247,9 @@ def process_telemetry_filters(filters):
     return list(filters.keys()), encoded_ids
 
 
-def sanitize_relationship_for_cypher(relationship) -> str:
-    """Sanitize relationship text for Cypher queries by replacing problematic characters."""
+# Built once: str.translate needs ordinal keys for single characters;
+# the multi-character "..." entry is handled separately below.
+def _cypher_char_map() -> dict:
     char_map = {
         "...": "_ellipsis_",
         "…": "_ellipsis_",
@@ -291,12 +292,19 @@ def sanitize_relationship_for_cypher(relationship) -> str:
         "-": "_",
     }
 
-    # Apply replacements and clean up
-    sanitized = relationship
-    for old, new in char_map.items():
-        sanitized = sanitized.replace(old, new)
+    return {ord(k): v for k, v in char_map.items() if len(k) == 1}
 
-    return re.sub(r"_+", "_", sanitized).strip("_")
+
+_CYPHER_TRANSLATE = _cypher_char_map()
+_UNDERSCORE_RUNS = re.compile(r"_+")
+
+
+def sanitize_relationship_for_cypher(relationship) -> str:
+    """Sanitize relationship text for Cypher queries by replacing problematic characters."""
+    sanitized = relationship.translate(_CYPHER_TRANSLATE)
+    if "..." in sanitized:
+        sanitized = sanitized.replace("...", "_ellipsis_")
+    return _UNDERSCORE_RUNS.sub("_", sanitized).strip("_")
 
 
 def remove_spaces_from_entities(
