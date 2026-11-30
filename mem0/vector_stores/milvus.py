@@ -175,12 +175,15 @@ class MilvusDB(VectorStoreBase):
 
         return " and ".join(operands)
 
-    def _parse_output(self, data: list):
+    def _parse_output(self, data: list, invert_l2: bool = True):
         """
         Parse the output data.
 
         Args:
             data (Dict): Output data.
+            invert_l2 (bool): Convert L2 distances to 0..1 similarities via
+                1/(1+d). Must stay False for BM25 sparse results, whose
+                "distance" is a relevance score where higher is better.
 
         Returns:
             List[OutputData]: Parsed output data.
@@ -192,7 +195,7 @@ class MilvusDB(VectorStoreBase):
             raw_distance = value.get("distance")
             metadata = value.get("entity", {}).get("metadata")
 
-            if raw_distance is not None and self.metric_type in (MetricType.L2, "L2"):
+            if invert_l2 and raw_distance is not None and self.metric_type in (MetricType.L2, "L2"):
                 score = 1.0 / (1.0 + raw_distance)
             else:
                 score = raw_distance
@@ -249,7 +252,8 @@ class MilvusDB(VectorStoreBase):
 
         Returns:
             list: Search results in the same format as search(), or None if sparse search
-                  is not supported on this collection.
+                  is not supported on this collection. Scores are raw BM25 relevance
+                  scores (higher = more relevant), never L2-inverted.
         """
         if not self._has_bm25_schema:
             return None
@@ -263,7 +267,10 @@ class MilvusDB(VectorStoreBase):
                 filter=query_filter,
                 output_fields=["*"],
             )
-            result = self._parse_output(data=hits[0])
+            # The sparse field returns BM25 relevance scores (unbounded, higher =
+            # better) regardless of the dense index's metric type, so the L2
+            # inversion in _parse_output must not apply here.
+            result = self._parse_output(data=hits[0], invert_l2=False)
             return result
         except Exception as e:
             logger.debug(f"Keyword search not available for collection {self.collection_name}: {e}")

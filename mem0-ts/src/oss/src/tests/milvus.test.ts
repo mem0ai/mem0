@@ -537,6 +537,30 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     });
   });
 
+  it("keywordSearch keeps raw BM25 scores under the default L2 metric (regression)", async () => {
+    // The sparse field returns BM25 relevance scores (unbounded, higher = more
+    // relevant) regardless of the dense index's metric. parseHits used to apply
+    // the dense L2 inversion 1/(1+d) to them whenever metricType was L2 (the
+    // default), so the hybrid ranker weighted the most relevant memories lowest.
+    const client = new FakeMilvusClient();
+    client.searchResponse = {
+      results: [
+        { id: "strong", score: 15.0, metadata: { data: "exact match" } },
+        { id: "weak", score: 0.5, metadata: { data: "weak match" } },
+      ],
+    };
+    const store = makeStore(client); // default metricType: L2
+    await store.initialize();
+
+    const res = await store.keywordSearch("hello", 2);
+
+    expect(res).not.toBeNull();
+    expect(res![0].id).toBe("strong");
+    expect(res![0].score).toBe(15.0);
+    expect(res![1].score).toBe(0.5);
+    expect(res![0].score).toBeGreaterThan(res![1].score);
+  });
+
   it("detects the BM25 schema on a pre-existing collection via describeCollection", async () => {
     const client = new FakeMilvusClient({ bm25: ["mem0"] });
     client.searchResponse = { results: [] };

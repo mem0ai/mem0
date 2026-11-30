@@ -40,6 +40,18 @@ class TestMilvusDB:
             db_name="test_db"
         )
 
+    @pytest.fixture
+    def milvus_db_l2(self, mock_milvus_client):
+        """Create MilvusDB instance with the default L2 metric."""
+        return MilvusDB(
+            url="http://localhost:19530",
+            token="test_token",
+            collection_name="test_collection",
+            embedding_model_dims=1536,
+            metric_type=MetricType.L2,
+            db_name="test_db"
+        )
+
     def test_initialization_with_int_dims(self, mock_milvus_client):
         """Test that vector dimensions are correctly handled as integers."""
         db = MilvusDB(
@@ -161,6 +173,39 @@ class TestMilvusDB:
         # This should not raise "Unsupported Field type: 0" error
         results2 = milvus_db.search("test", [0.2] * 1536, filters={"user_id": "bob"})
         assert len(results2) == 1
+
+    def test_search_inverts_l2_distance(self, milvus_db_l2, mock_milvus_client):
+        """Dense search under L2 turns unbounded distances into 0..1 similarities."""
+        mock_milvus_client.search.return_value = [[
+            {"id": "mem1", "distance": 0.25, "entity": {"metadata": {"user_id": "alice"}}}
+        ]]
+
+        results = milvus_db_l2.search(query="test", vectors=[0.1] * 1536, top_k=1)
+
+        # 1 / (1 + 0.25) = 0.8: smaller distance must yield a higher score.
+        assert results[0].score == pytest.approx(1.0 / 1.25)
+
+    def test_keyword_search_does_not_invert_bm25_scores(self, milvus_db_l2, mock_milvus_client):
+        """Regression: BM25 relevance scores must pass through keyword_search unmodified.
+
+        The sparse field returns BM25 scores (unbounded, higher = more relevant),
+        but _parse_output applied the dense L2 inversion 1/(1+d) to them whenever
+        the collection's dense metric was L2 (the default). That made the hybrid
+        ranker in mem0.memory.main weight the most relevant memories *lowest*.
+        """
+        mock_milvus_client.search.return_value = [[
+            {"id": "strong", "distance": 15.0, "entity": {"metadata": {"data": "exact match"}}},
+            {"id": "weak", "distance": 0.5, "entity": {"metadata": {"data": "weak match"}}},
+        ]]
+
+        results = milvus_db_l2.keyword_search("invoices", top_k=2)
+
+        assert results is not None
+        assert len(results) == 2
+        # Raw BM25 scores pass through: higher relevance -> higher score.
+        assert results[0].score == pytest.approx(15.0)
+        assert results[1].score == pytest.approx(0.5)
+        assert results[0].score > results[1].score
 
     def test_update_uses_upsert(self, milvus_db, mock_milvus_client):
         """Test that update correctly uses upsert operation."""

@@ -294,16 +294,17 @@ export class Milvus implements VectorStore {
 
   /**
    * Map raw Milvus search hits to VectorStoreResult. For the L2 metric,
-   * distances are unbounded and smaller-is-better, so normalise them to a 0..1
-   * similarity; every other metric passes the raw score through. Shared by
-   * search and keywordSearch so both match the Python provider's `_parse_output`
-   * (which likewise normalises by metric type regardless of dense vs BM25 score).
+   * dense-search distances are unbounded and smaller-is-better, so normalise
+   * them to a 0..1 similarity; every other metric passes the raw score through.
+   * Shared by search and keywordSearch: the sparse field returns BM25 relevance
+   * scores (unbounded, higher = better) regardless of the dense metric type, so
+   * keywordSearch passes `invertL2 = false` to keep raw BM25 ordering intact.
    */
-  private parseHits(hits: any[]): VectorStoreResult[] {
+  private parseHits(hits: any[], invertL2 = true): VectorStoreResult[] {
     return hits.map((hit: any) => {
       const rawDistance = hit.score ?? hit.distance;
       let score = rawDistance;
-      if (rawDistance != null && this.metricType === "L2") {
+      if (invertL2 && rawDistance != null && this.metricType === "L2") {
         score = 1.0 / (1.0 + rawDistance);
       }
       return {
@@ -356,7 +357,7 @@ export class Milvus implements VectorStore {
         filter,
         output_fields: ["*"],
       });
-      return this.parseHits(res?.results || []);
+      return this.parseHits(res?.results || [], false);
     } catch (_) {
       // Keyword search is best-effort; degrade to null rather than failing the
       // whole retrieval path.
