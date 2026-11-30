@@ -49,6 +49,11 @@ class TestNormalizeBm25:
             score = normalize_bm25(float(raw), 5.0, 0.7)
             assert 0.0 <= score <= 1.0
 
+    def test_extreme_scores_do_not_overflow(self):
+        assert normalize_bm25(-10000.0, 7.0, 0.6) == 0.0
+        assert normalize_bm25(10000.0, 7.0, 0.6) == 1.0
+        assert normalize_bm25(-1000.0, 7.0, 0.6) >= 0.0
+
 
 class TestScoreAndRank:
     def test_semantic_only(self):
