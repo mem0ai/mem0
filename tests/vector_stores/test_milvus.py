@@ -40,6 +40,18 @@ class TestMilvusDB:
             db_name="test_db"
         )
 
+    @pytest.fixture
+    def milvus_db_l2(self, mock_milvus_client):
+        """Create MilvusDB instance with the default L2 metric and mocked client."""
+        return MilvusDB(
+            url="http://localhost:19530",
+            token="test_token",
+            collection_name="test_collection",
+            embedding_model_dims=1536,
+            metric_type=MetricType.L2,
+            db_name="test_db"
+        )
+
     def test_initialization_with_int_dims(self, mock_milvus_client):
         """Test that vector dimensions are correctly handled as integers."""
         db = MilvusDB(
@@ -241,13 +253,55 @@ class TestMilvusDB:
         ]
         
         parsed = milvus_db._parse_output(raw_data)
-        
+
         assert len(parsed) == 2
         assert parsed[0].id == "mem1"
         assert parsed[0].score == 0.9
         assert parsed[0].payload == {"user_id": "alice"}
         assert parsed[1].id == "mem2"
         assert parsed[1].score == 0.85
+
+    def test_keyword_search_preserves_bm25_relevance_order(self, milvus_db_l2, mock_milvus_client):
+        """keyword_search must pass BM25 relevance scores through raw (fixes #8087).
+
+        Under the default L2 metric_type, the 1/(1+d) inversion in _parse_output
+        would rank the weaker keyword hit first.
+        """
+        mock_milvus_client.search.return_value = [[
+            {"id": "bm25_strong", "distance": 15.0, "entity": {"metadata": {"user_id": "alice"}}},
+            {"id": "bm25_weak", "distance": 0.5, "entity": {"metadata": {"user_id": "bob"}}},
+        ]]
+
+        results = milvus_db_l2.keyword_search("test query", top_k=5)
+
+        # Verify the sparse (BM25) field was searched
+        call_args = mock_milvus_client.search.call_args
+        assert call_args[1]['anns_field'] == "sparse"
+
+        # Raw relevance scores preserved and order preserved (higher BM25 first)
+        assert len(results) == 2
+        assert results[0].id == "bm25_strong"
+        assert results[0].score == 15.0
+        assert results[1].id == "bm25_weak"
+        assert results[1].score == 0.5
+        assert results[0].score > results[1].score
+
+    def test_dense_search_still_inverts_l2_distances(self, milvus_db_l2, mock_milvus_client):
+        """Dense search on an L2 instance must keep the 1/(1+d) inversion."""
+        mock_milvus_client.search.return_value = [[
+            {"id": "far", "distance": 15.0, "entity": {"metadata": {"user_id": "alice"}}},
+            {"id": "near", "distance": 0.5, "entity": {"metadata": {"user_id": "bob"}}},
+        ]]
+
+        results = milvus_db_l2.search(query="test query", vectors=[0.1] * 1536, top_k=5)
+
+        assert len(results) == 2
+        assert results[0].id == "far"
+        assert results[0].score == pytest.approx(1.0 / (1.0 + 15.0))
+        assert results[1].id == "near"
+        assert results[1].score == pytest.approx(1.0 / (1.0 + 0.5))
+        # Inversion flips the ranking: the smaller L2 distance now scores higher
+        assert results[1].score > results[0].score
 
     def test_update_with_none_vector_fetches_existing(self, milvus_db, mock_milvus_client):
         """Test that update with vector=None fetches the existing vector (fixes #3708)."""

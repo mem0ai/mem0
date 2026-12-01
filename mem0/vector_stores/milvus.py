@@ -175,12 +175,15 @@ class MilvusDB(VectorStoreBase):
 
         return " and ".join(operands)
 
-    def _parse_output(self, data: list):
+    def _parse_output(self, data: list, *, invert_l2: bool = True):
         """
         Parse the output data.
 
         Args:
             data (Dict): Output data.
+            invert_l2 (bool): Apply the L2 distance-to-similarity inversion (1/(1+d)).
+                Must be False for BM25 keyword hits, whose scores are relevance
+                (higher is better) and must pass through unmodified.
 
         Returns:
             List[OutputData]: Parsed output data.
@@ -192,7 +195,7 @@ class MilvusDB(VectorStoreBase):
             raw_distance = value.get("distance")
             metadata = value.get("entity", {}).get("metadata")
 
-            if raw_distance is not None and self.metric_type in (MetricType.L2, "L2"):
+            if invert_l2 and raw_distance is not None and self.metric_type in (MetricType.L2, "L2"):
                 score = 1.0 / (1.0 + raw_distance)
             else:
                 score = raw_distance
@@ -263,7 +266,9 @@ class MilvusDB(VectorStoreBase):
                 filter=query_filter,
                 output_fields=["*"],
             )
-            result = self._parse_output(data=hits[0])
+            # BM25 sparse hits carry relevance scores (higher is better); the dense
+            # L2 inversion in _parse_output would invert their ranking.
+            result = self._parse_output(data=hits[0], invert_l2=False)
             return result
         except Exception as e:
             logger.debug(f"Keyword search not available for collection {self.collection_name}: {e}")
