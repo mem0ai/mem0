@@ -241,6 +241,35 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     expect(got!.payload).toEqual({ data: "new" });
   });
 
+  it("returns false and never writes for a non-existent id", async () => {
+    // Regression (mem0ai/mem0#7807): update() must not recreate an id that was
+    // deleted mid-flight. Milvus upserts unconditionally, so the provider has
+    // to check existence first and report the miss instead of resurrecting it.
+    const client = new FakeMilvusClient({ existing: ["mem0"] });
+    const store = makeStore(client);
+    await store.initialize();
+
+    const updated = await store.update("missing", [0, 1, 0], {
+      data: "ghost memory",
+    });
+
+    expect(updated).toBe(false);
+    expect(client.calls.some((c) => c.method === "upsert")).toBe(false);
+    expect(await store.get("missing")).toBeNull();
+  });
+
+  it("returns true after updating an existing record", async () => {
+    const client = new FakeMilvusClient({ existing: ["mem0"] });
+    const store = makeStore(client);
+    await store.initialize();
+    await store.insert([[1, 0, 0]], ["a"], [{ data: "old" }]);
+
+    const updated = await store.update("a", [0, 1, 0], { data: "new" });
+
+    expect(updated).toBe(true);
+    expect(await store.get("a")).not.toBeNull();
+  });
+
   it("builds an AND-combined equality filter expression for search", async () => {
     const client = new FakeMilvusClient({ existing: ["mem0"] });
     client.searchResponse = {

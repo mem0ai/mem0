@@ -378,11 +378,18 @@ export class Milvus implements VectorStore {
     };
   }
 
+  /**
+   * Update an existing record. Never creates one: Milvus upserts
+   * unconditionally, so the record's existence is verified first and a
+   * missing id is reported as `false` instead of being silently resurrected.
+   */
   async update(
     vectorId: string,
     vector: number[],
     payload: Record<string, any>,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const existing = await this.get(vectorId);
+    if (!existing) return false;
     const row: Record<string, any> = {
       id: vectorId,
       vectors: vector,
@@ -393,6 +400,7 @@ export class Milvus implements VectorStore {
       collection_name: this.collectionName,
       data: [row],
     });
+    return true;
   }
 
   async delete(vectorId: string): Promise<void> {
