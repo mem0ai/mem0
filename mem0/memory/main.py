@@ -1574,7 +1574,14 @@ class Memory(MemoryBase):
             """Merge source into target, deep-merging nested operator dicts for the same key."""
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    if any(op in target[key] for op in value):
+                        and_list = target.setdefault("$and", [])
+                        and_list.append({key: target.pop(key)})
+                        and_list.append({key: value})
+                    else:
+                        target[key].update(value)
+                elif key == "$and" and key in target and isinstance(target[key], list) and isinstance(value, list):
+                    target[key].extend(value)
                 else:
                     target[key] = value
 
@@ -3264,7 +3271,14 @@ class AsyncMemory(MemoryBase):
             """Merge source into target, deep-merging nested operator dicts for the same key."""
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    if any(op in target[key] for op in value):
+                        and_list = target.setdefault("$and", [])
+                        and_list.append({key: target.pop(key)})
+                        and_list.append({key: value})
+                    else:
+                        target[key].update(value)
+                elif key == "$and" and key in target and isinstance(target[key], list) and isinstance(value, list):
+                    target[key].extend(value)
                 else:
                     target[key] = value
 

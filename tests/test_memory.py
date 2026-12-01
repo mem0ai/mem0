@@ -1080,6 +1080,14 @@ class TestProcessMetadataFiltersMerge:
         })
         assert result == {"status": "pending"}
 
+    def test_and_same_operator_repeated_on_same_key(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with the same operator repeated on the same key preserves both via $and."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]
+        })
+        assert result == {"$and": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]}
+
 
 # --- Issue #3040: reset() should clean up graph database ---
 
