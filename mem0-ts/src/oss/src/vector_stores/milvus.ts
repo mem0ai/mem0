@@ -382,7 +382,11 @@ export class Milvus implements VectorStore {
     vectorId: string,
     vector: number[],
     payload: Record<string, any>,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    // Milvus has no conditional update; verify the primary key exists before upserting.
+    if (!(await this.get(vectorId))) {
+      return false;
+    }
     const row: Record<string, any> = {
       id: vectorId,
       vectors: vector,
@@ -393,6 +397,7 @@ export class Milvus implements VectorStore {
       collection_name: this.collectionName,
       data: [row],
     });
+    return true;
   }
 
   async delete(vectorId: string): Promise<void> {

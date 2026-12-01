@@ -223,14 +223,15 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     expect(missing).toBeNull();
   });
 
-  it("updates a record in place via upsert", async () => {
+  it("updates a record in place via upsert and returns true", async () => {
     const client = new FakeMilvusClient({ existing: ["mem0"] });
     const store = makeStore(client);
     await store.initialize();
     await store.insert([[1, 0, 0]], ["a"], [{ data: "old" }]);
 
-    await store.update("a", [0, 1, 0], { data: "new" });
+    const updated = await store.update("a", [0, 1, 0], { data: "new" });
 
+    expect(updated).toBe(true);
     const upsertCall = client.calls.find((c) => c.method === "upsert")!;
     expect(upsertCall.args.data[0]).toEqual({
       id: "a",
@@ -239,6 +240,23 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     });
     const got = await store.get("a");
     expect(got!.payload).toEqual({ data: "new" });
+  });
+
+  it("returns false and never writes when updating a missing or deleted id", async () => {
+    const client = new FakeMilvusClient({ existing: ["mem0"] });
+    const store = makeStore(client);
+    await store.initialize();
+    await store.insert([[1, 0, 0]], ["a"], [{ data: "old" }]);
+    await store.delete("a");
+
+    expect(await store.update("a", [0, 1, 0], { data: "resurrected" })).toBe(
+      false,
+    );
+    expect(
+      await store.update("never-existed", [0, 1, 0], { data: "new" }),
+    ).toBe(false);
+    expect(client.calls.filter((c) => c.method === "upsert")).toHaveLength(0);
+    expect(await store.get("a")).toBeNull();
   });
 
   it("builds an AND-combined equality filter expression for search", async () => {
@@ -482,7 +500,7 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     await store.initialize();
     await store.insert([[1, 0, 0]], ["a"], [{ data: "old" }]);
 
-    await store.update("a", [0, 1, 0], { data: "new" });
+    expect(await store.update("a", [0, 1, 0], { data: "new" })).toBe(true);
 
     const upsertCall = client.calls.filter((c) => c.method === "upsert").pop()!;
     expect(upsertCall.args.data[0].text).toBe("new");

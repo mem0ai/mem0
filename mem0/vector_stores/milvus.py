@@ -278,25 +278,29 @@ class MilvusDB(VectorStoreBase):
         """
         self.client.delete(collection_name=self.collection_name, ids=[vector_id])
 
-    def update(self, vector_id=None, vector=None, payload=None):
+    def update(self, vector_id=None, vector=None, payload=None) -> bool:
         """
-        Update a vector and its payload.
+        Update a vector and its payload without ever creating a record.
 
         Args:
             vector_id (str): ID of the vector to update.
             vector (List[float], optional): Updated vector.
             payload (Dict, optional): Updated payload.
+
+        Returns:
+            bool: True if the record existed and was updated, False if no record has this ID.
         """
-        if vector is None or payload is None:
-            existing = self.client.get(collection_name=self.collection_name, ids=vector_id)
-            if not existing:
-                raise ValueError(f"Vector with id {vector_id} not found in collection {self.collection_name}")
+        # Milvus has no conditional update; verify the primary key exists before upserting.
+        existing = self.client.get(collection_name=self.collection_name, ids=vector_id)
+        if not existing:
+            return False
+
+        if vector is None:
+            vector = existing[0].get("vectors")
             if vector is None:
-                vector = existing[0].get("vectors")
-                if vector is None:
-                    raise ValueError(f"Existing record {vector_id} has no vector data")
-            if payload is None:
-                payload = existing[0].get("metadata")
+                raise ValueError(f"Existing record {vector_id} has no vector data")
+        if payload is None:
+            payload = existing[0].get("metadata")
 
         schema = {"id": vector_id, "vectors": vector, "metadata": payload}
         if self._has_bm25_schema:
@@ -305,6 +309,7 @@ class MilvusDB(VectorStoreBase):
                 text = (payload.get("text_lemmatized") or payload.get("data", ""))[:65535]
             schema["text"] = text
         self.client.upsert(collection_name=self.collection_name, data=schema)
+        return True
 
     def get(self, vector_id) -> Optional[OutputData]:
         """

@@ -163,21 +163,42 @@ class TestMilvusDB:
         assert len(results2) == 1
 
     def test_update_uses_upsert(self, milvus_db, mock_milvus_client):
-        """Test that update correctly uses upsert operation."""
+        """Test that update correctly uses upsert operation and returns True when record exists."""
         vector_id = "test_id"
         vector = [0.1] * 1536
         payload = {"user_id": "alice", "data": "Updated memory"}
-        
-        milvus_db.update(vector_id=vector_id, vector=vector, payload=payload)
-        
+        mock_milvus_client.get.return_value = [{"id": vector_id}]
+
+        result = milvus_db.update(vector_id=vector_id, vector=vector, payload=payload)
+
+        assert result is True
+        mock_milvus_client.get.assert_called_once_with(
+            collection_name="test_collection", ids=vector_id
+        )
         # Verify upsert was called (not delete+insert)
         mock_milvus_client.upsert.assert_called_once()
-        
+
         call_args = mock_milvus_client.upsert.call_args
         assert call_args[1]['collection_name'] == "test_collection"
         assert call_args[1]['data']['id'] == vector_id
         assert call_args[1]['data']['vectors'] == vector
         assert call_args[1]['data']['metadata'] == payload
+
+    def test_update_missing_id_returns_false_and_never_creates(self, milvus_db, mock_milvus_client):
+        """Test that update returns False and skips upsert when the record does not exist."""
+        mock_milvus_client.get.return_value = []
+
+        result = milvus_db.update(
+            vector_id="missing_id",
+            vector=[0.1] * 1536,
+            payload={"user_id": "alice", "data": "Updated memory"},
+        )
+
+        assert result is False
+        mock_milvus_client.get.assert_called_once_with(
+            collection_name="test_collection", ids="missing_id"
+        )
+        mock_milvus_client.upsert.assert_not_called()
 
     def test_delete(self, milvus_db, mock_milvus_client):
         """Test vector deletion."""
@@ -259,8 +280,9 @@ class TestMilvusDB:
             {"id": vector_id, "vectors": existing_vector, "metadata": {"user_id": "alice"}}
         ]
 
-        milvus_db.update(vector_id=vector_id, vector=None, payload=payload)
+        result = milvus_db.update(vector_id=vector_id, vector=None, payload=payload)
 
+        assert result is True
         mock_milvus_client.get.assert_called_once_with(
             collection_name="test_collection", ids=vector_id
         )
@@ -278,8 +300,9 @@ class TestMilvusDB:
             {"id": vector_id, "vectors": [0.5] * 1536, "metadata": existing_metadata}
         ]
 
-        milvus_db.update(vector_id=vector_id, vector=vector, payload=None)
+        result = milvus_db.update(vector_id=vector_id, vector=vector, payload=None)
 
+        assert result is True
         call_args = mock_milvus_client.upsert.call_args
         assert call_args[1]['data']['vectors'] == vector
         assert call_args[1]['data']['metadata'] == existing_metadata
@@ -294,20 +317,31 @@ class TestMilvusDB:
             {"id": vector_id, "vectors": existing_vector, "metadata": existing_metadata}
         ]
 
-        milvus_db.update(vector_id=vector_id, vector=None, payload=None)
+        result = milvus_db.update(vector_id=vector_id, vector=None, payload=None)
 
+        assert result is True
         # Should only call get once even though both are None
         assert mock_milvus_client.get.call_count == 1
         call_args = mock_milvus_client.upsert.call_args
         assert call_args[1]['data']['vectors'] == existing_vector
         assert call_args[1]['data']['metadata'] == existing_metadata
 
-    def test_update_with_none_vector_raises_on_missing_record(self, milvus_db, mock_milvus_client):
-        """Test that update raises ValueError when the record doesn't exist."""
+    @pytest.mark.parametrize(
+        ("vector", "payload"),
+        [
+            (None, {"data": "test"}),
+            ([0.1] * 1536, None),
+            (None, None),
+        ],
+    )
+    def test_update_partial_returns_false_on_missing_record(self, milvus_db, mock_milvus_client, vector, payload):
+        """Test that partial update returns False without upserting when the record doesn't exist."""
         mock_milvus_client.get.return_value = []
 
-        with pytest.raises(ValueError, match="not found"):
-            milvus_db.update(vector_id="nonexistent", vector=None, payload={"data": "test"})
+        result = milvus_db.update(vector_id="nonexistent", vector=vector, payload=payload)
+
+        assert result is False
+        mock_milvus_client.upsert.assert_not_called()
 
     def test_update_with_none_vector_raises_on_missing_vector_data(self, milvus_db, mock_milvus_client):
         """Test that update raises ValueError when existing record has no vector."""
