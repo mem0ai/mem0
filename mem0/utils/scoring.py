@@ -49,9 +49,13 @@ def normalize_bm25(raw_score: float, midpoint: float, steepness: float) -> float
         steepness: Controls how quickly sigmoid transitions.
 
     Returns:
-        Normalized score in range [0, 1].
+        Normalized score in range [0, 1]. Saturates to 0.0 or 1.0 for
+        extreme inputs; never raises OverflowError.
     """
-    return 1.0 / (1.0 + math.exp(-steepness * (raw_score - midpoint)))
+    z = steepness * (raw_score - midpoint)
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    return math.exp(z) / (1.0 + math.exp(z))
 
 
 ENTITY_BOOST_WEIGHT = 0.5

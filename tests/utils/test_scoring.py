@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from mem0.utils.scoring import (
@@ -48,6 +50,33 @@ class TestNormalizeBm25:
         for raw in [0, 1, 5, 10, 20, 50]:
             score = normalize_bm25(float(raw), 5.0, 0.7)
             assert 0.0 <= score <= 1.0
+
+    def test_extreme_negative_score(self):
+        # Would raise OverflowError with the naive exp(-z) formulation
+        score = normalize_bm25(-10000.0, 7.0, 0.6)
+        assert score == 0.0
+
+    def test_extreme_positive_score(self):
+        score = normalize_bm25(10000.0, 7.0, 0.6)
+        assert score == 1.0
+
+    def test_exact_midpoint(self):
+        score = normalize_bm25(7.0, 7.0, 0.6)
+        assert score == 0.5
+
+    def test_monotonic_ordering(self):
+        scores = [normalize_bm25(float(raw), 5.0, 0.7) for raw in [-100, -50, 0, 50, 100]]
+        assert scores == sorted(scores)
+
+    @pytest.mark.parametrize("raw", [-1e6, -710.0, -709.0, 709.0, 710.0, 1e6])
+    def test_extreme_inputs_stay_in_range(self, raw):
+        score = normalize_bm25(raw, 0.0, 1.0)
+        assert 0.0 <= score <= 1.0
+
+    def test_matches_naive_sigmoid_on_normal_range(self):
+        for raw in [0.0, 2.5, 5.0, 10.0]:
+            expected = 1.0 / (1.0 + math.exp(-0.7 * (raw - 5.0)))
+            assert normalize_bm25(raw, 5.0, 0.7) == pytest.approx(expected, abs=1e-9)
 
 
 class TestScoreAndRank:
