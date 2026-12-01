@@ -47,6 +47,18 @@ OPERATOR_SQL_MAP = {
 }
 
 
+def _scalar_equality_condition(key, value):
+    if isinstance(value, bool):
+        return "jsonb_typeof(payload->%s) = 'boolean' AND payload->>%s = %s", [key, key, json.dumps(value)]
+    if isinstance(value, (int, float)):
+        return "jsonb_typeof(payload->%s) = 'number' AND payload->>%s = %s", [key, key, str(value)]
+    if isinstance(value, str):
+        return "jsonb_typeof(payload->%s) = 'string' AND payload->>%s = %s", [key, key, value]
+    if value is None:
+        return "jsonb_typeof(payload->%s) = 'null'", [key]
+    return "payload->>%s = %s", [key, str(value)]
+
+
 def _build_filter_conditions(filters):
     """Translate a processed filter dict into SQL WHERE fragments and parameter list."""
     conditions = []
@@ -110,11 +122,9 @@ def _build_filter_conditions(filters):
             conditions.append("payload->>%s = ANY(%s)")
             params.extend([key, [str(v) for v in value]])
         else:
-            conditions.append("payload->>%s = %s")
-            if isinstance(value, bool):
-                params.extend([key, json.dumps(value)])
-            else:
-                params.extend([key, str(value)])
+            cond, cond_params = _scalar_equality_condition(key, value)
+            conditions.append(cond)
+            params.extend(cond_params)
 
     return conditions, params
 

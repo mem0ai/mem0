@@ -2389,13 +2389,13 @@ class TestBuildFilterConditions(unittest.TestCase):
     def test_simple_equality(self):
         conditions, params = _build_filter_conditions({"user_id": "alice"})
         self.assertEqual(len(conditions), 1)
-        self.assertIn("payload->>%s = %s", conditions[0])
-        self.assertEqual(params, ["user_id", "alice"])
+        self.assertEqual(conditions[0], "jsonb_typeof(payload->%s) = 'string' AND payload->>%s = %s")
+        self.assertEqual(params, ["user_id", "user_id", "alice"])
 
     def test_multiple_equalities(self):
         conditions, params = _build_filter_conditions({"user_id": "alice", "agent_id": "bot1"})
         self.assertEqual(len(conditions), 2)
-        self.assertEqual(params, ["user_id", "alice", "agent_id", "bot1"])
+        self.assertEqual(params, ["user_id", "user_id", "alice", "agent_id", "agent_id", "bot1"])
 
     def test_eq_operator(self):
         conditions, params = _build_filter_conditions({"status": {"eq": "active"}})
@@ -2494,7 +2494,7 @@ class TestBuildFilterConditions(unittest.TestCase):
         self.assertEqual(len(conditions), 1)
         self.assertIn(" OR ", conditions[0])
         self.assertTrue(conditions[0].startswith("("))
-        self.assertEqual(params, ["user_id", "alice", "user_id", "bob"])
+        self.assertEqual(params, ["user_id", "user_id", "alice", "user_id", "user_id", "bob"])
 
     def test_not_operator(self):
         conditions, params = _build_filter_conditions({
@@ -2504,7 +2504,7 @@ class TestBuildFilterConditions(unittest.TestCase):
         })
         self.assertEqual(len(conditions), 1)
         self.assertTrue(conditions[0].startswith("NOT"))
-        self.assertEqual(params, ["status", "deleted"])
+        self.assertEqual(params, ["status", "status", "deleted"])
 
     def test_or_with_operators(self):
         conditions, params = _build_filter_conditions({
@@ -2537,15 +2537,38 @@ class TestBuildFilterConditions(unittest.TestCase):
 
     def test_boolean_true_uses_json_casing(self):
         conditions, params = _build_filter_conditions({"is_active": True})
-        self.assertEqual(params, ["is_active", "true"])
+        self.assertEqual(conditions[0], "jsonb_typeof(payload->%s) = 'boolean' AND payload->>%s = %s")
+        self.assertEqual(params, ["is_active", "is_active", "true"])
 
     def test_boolean_false_uses_json_casing(self):
         conditions, params = _build_filter_conditions({"is_active": False})
-        self.assertEqual(params, ["is_active", "false"])
+        self.assertEqual(conditions[0], "jsonb_typeof(payload->%s) = 'boolean' AND payload->>%s = %s")
+        self.assertEqual(params, ["is_active", "is_active", "false"])
 
     def test_numeric_scalar_becomes_string(self):
         conditions, params = _build_filter_conditions({"priority": 42})
-        self.assertEqual(params, ["priority", "42"])
+        self.assertEqual(conditions[0], "jsonb_typeof(payload->%s) = 'number' AND payload->>%s = %s")
+        self.assertEqual(params, ["priority", "priority", "42"])
+
+    def test_scalar_equality_checks_jsonb_type_for_string_vs_number_and_bool(self):
+        str_cond, str_params = _build_filter_conditions({"v": "1"})
+        int_cond, int_params = _build_filter_conditions({"v": 1})
+        self.assertEqual(str_cond[0], "jsonb_typeof(payload->%s) = 'string' AND payload->>%s = %s")
+        self.assertEqual(int_cond[0], "jsonb_typeof(payload->%s) = 'number' AND payload->>%s = %s")
+        self.assertEqual(str_params, ["v", "v", "1"])
+        self.assertEqual(int_params, ["v", "v", "1"])
+
+        str_bool_cond, str_bool_params = _build_filter_conditions({"f": "true"})
+        bool_cond, bool_params = _build_filter_conditions({"f": True})
+        self.assertEqual(str_bool_cond[0], "jsonb_typeof(payload->%s) = 'string' AND payload->>%s = %s")
+        self.assertEqual(bool_cond[0], "jsonb_typeof(payload->%s) = 'boolean' AND payload->>%s = %s")
+        self.assertEqual(str_bool_params, ["f", "f", "true"])
+        self.assertEqual(bool_params, ["f", "f", "true"])
+
+    def test_null_scalar_equality(self):
+        conditions, params = _build_filter_conditions({"deleted_at": None})
+        self.assertEqual(conditions[0], "jsonb_typeof(payload->%s) = 'null'")
+        self.assertEqual(params, ["deleted_at"])
 
     def test_in_rejects_string_value(self):
         """Passing a string to 'in' would iterate characters and produce a misleading ANY() clause."""
