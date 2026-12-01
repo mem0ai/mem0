@@ -47,6 +47,13 @@ OPERATOR_SQL_MAP = {
 }
 
 
+def _all_numeric(values):
+    """Return True for a non-empty sequence of int/float entries, with bools excluded."""
+    return bool(values) and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) for v in values
+    )
+
+
 def _build_filter_conditions(filters):
     """Translate a processed filter dict into SQL WHERE fragments and parameter list."""
     conditions = []
@@ -93,13 +100,20 @@ def _build_filter_conditions(filters):
                         raise ValueError(
                             f"Filter operator {op!r} for key {key!r} requires a list value, got {type(op_value).__name__}"
                         )
-                    str_list = [str(v) for v in op_value]
-                    conditions.append(template)
-                    params.extend([key, str_list])
+                    if _all_numeric(op_value):
+                        conditions.append(template.replace("payload->>%s", "(payload->>%s)::numeric"))
+                        params.extend([key, [float(v) for v in op_value]])
+                    else:
+                        str_list = [str(v) for v in op_value]
+                        conditions.append(template)
+                        params.extend([key, str_list])
                 elif op in ("contains", "icontains"):
                     escaped = str(op_value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     conditions.append(template + " ESCAPE '\\'")
                     params.extend([key, f"%{escaped}%"])
+                elif not is_numeric and isinstance(op_value, (int, float)) and not isinstance(op_value, bool):
+                    conditions.append(template.replace("payload->>%s", "(payload->>%s)::numeric"))
+                    params.extend([key, float(op_value)])
                 else:
                     conditions.append(template)
                     if is_numeric:
@@ -107,13 +121,21 @@ def _build_filter_conditions(filters):
                     else:
                         params.extend([key, str(op_value)])
         elif isinstance(value, list):
-            conditions.append("payload->>%s = ANY(%s)")
-            params.extend([key, [str(v) for v in value]])
-        else:
-            conditions.append("payload->>%s = %s")
-            if isinstance(value, bool):
-                params.extend([key, json.dumps(value)])
+            if _all_numeric(value):
+                conditions.append("(payload->>%s)::numeric = ANY(%s)")
+                params.extend([key, [float(v) for v in value]])
             else:
+                conditions.append("payload->>%s = ANY(%s)")
+                params.extend([key, [str(v) for v in value]])
+        else:
+            if isinstance(value, bool):
+                conditions.append("payload->>%s = %s")
+                params.extend([key, json.dumps(value)])
+            elif isinstance(value, (int, float)):
+                conditions.append("(payload->>%s)::numeric = %s")
+                params.extend([key, float(value)])
+            else:
+                conditions.append("payload->>%s = %s")
                 params.extend([key, str(value)])
 
     return conditions, params

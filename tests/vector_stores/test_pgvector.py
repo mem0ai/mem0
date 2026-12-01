@@ -2533,7 +2533,8 @@ class TestBuildFilterConditions(unittest.TestCase):
 
     def test_in_with_numeric_values(self):
         conditions, params = _build_filter_conditions({"priority": {"in": [1, 2, 3]}})
-        self.assertEqual(params, ["priority", ["1", "2", "3"]])
+        self.assertEqual(conditions, ["(payload->>%s)::numeric = ANY(%s)"])
+        self.assertEqual(params, ["priority", [1.0, 2.0, 3.0]])
 
     def test_boolean_true_uses_json_casing(self):
         conditions, params = _build_filter_conditions({"is_active": True})
@@ -2543,9 +2544,41 @@ class TestBuildFilterConditions(unittest.TestCase):
         conditions, params = _build_filter_conditions({"is_active": False})
         self.assertEqual(params, ["is_active", "false"])
 
-    def test_numeric_scalar_becomes_string(self):
+    def test_numeric_scalar_uses_numeric_comparison(self):
         conditions, params = _build_filter_conditions({"priority": 42})
-        self.assertEqual(params, ["priority", "42"])
+        self.assertEqual(conditions, ["(payload->>%s)::numeric = %s"])
+        self.assertEqual(params, ["priority", 42.0])
+
+    def test_float_scalar_matches_int_equality(self):
+        """With both sides cast to numeric, Postgres compares 1 and 1.0 as equal."""
+        conditions, params = _build_filter_conditions({"count": 1.0})
+        self.assertEqual(conditions, ["(payload->>%s)::numeric = %s"])
+        self.assertEqual(params, ["count", 1.0])
+
+    def test_numeric_eq_operator(self):
+        conditions, params = _build_filter_conditions({"count": {"eq": 5}})
+        self.assertEqual(conditions, ["(payload->>%s)::numeric = %s"])
+        self.assertEqual(params, ["count", 5.0])
+
+    def test_numeric_ne_operator(self):
+        conditions, params = _build_filter_conditions({"count": {"ne": 5}})
+        self.assertEqual(conditions, ["(payload->>%s)::numeric != %s"])
+        self.assertEqual(params, ["count", 5.0])
+
+    def test_numeric_nin_operator(self):
+        conditions, params = _build_filter_conditions({"priority": {"nin": [1]}})
+        self.assertEqual(conditions, ["NOT ((payload->>%s)::numeric = ANY(%s))"])
+        self.assertEqual(params, ["priority", [1.0]])
+
+    def test_top_level_numeric_list_uses_numeric_any(self):
+        conditions, params = _build_filter_conditions({"levels": [1, 2]})
+        self.assertEqual(conditions, ["(payload->>%s)::numeric = ANY(%s)"])
+        self.assertEqual(params, ["levels", [1.0, 2.0]])
+
+    def test_mixed_numeric_and_string_list_keeps_text_matching(self):
+        conditions, params = _build_filter_conditions({"tags": [1, "a"]})
+        self.assertEqual(conditions, ["payload->>%s = ANY(%s)"])
+        self.assertEqual(params, ["tags", ["1", "a"]])
 
     def test_in_rejects_string_value(self):
         """Passing a string to 'in' would iterate characters and produce a misleading ANY() clause."""
