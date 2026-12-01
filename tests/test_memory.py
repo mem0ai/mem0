@@ -1080,6 +1080,86 @@ class TestProcessMetadataFiltersMerge:
         })
         assert result == {"status": "pending"}
 
+    def test_and_duplicate_gt_keeps_larger_bound_both_orderings(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with duplicate gt on one field keeps the larger bound regardless of order (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 5}}, {"priority": {"gt": 2}}]
+        })
+        assert result == {"priority": {"gt": 5}}
+        result = memory._process_metadata_filters({
+            "AND": [{"priority": {"gt": 2}}, {"priority": {"gt": 5}}]
+        })
+        assert result == {"priority": {"gt": 5}}
+
+    def test_and_duplicate_bounds_keep_tightest(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with duplicate gte/lt/lte keeps the tightest bound, including ISO datetime strings (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"created_at": {"gte": "2024-01-01T00:00:00"}}, {"created_at": {"gte": "2024-06-01T00:00:00"}}]
+        })
+        assert result == {"created_at": {"gte": "2024-06-01T00:00:00"}}
+        result = memory._process_metadata_filters({
+            "AND": [{"price": {"lt": 100}}, {"price": {"lt": 50}}]
+        })
+        assert result == {"price": {"lt": 50}}
+        result = memory._process_metadata_filters({
+            "AND": [{"price": {"lte": 10}}, {"price": {"lte": 20}}]
+        })
+        assert result == {"price": {"lte": 10}}
+
+    def test_and_duplicate_in_intersects(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with duplicate in on one field intersects the lists; disjoint lists yield empty (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"tag": {"in": ["a", "b", "c"]}}, {"tag": {"in": ["b", "c", "d"]}}]
+        })
+        assert result == {"tag": {"in": ["b", "c"]}}
+        result = memory._process_metadata_filters({
+            "AND": [{"tag": {"in": [1, 2]}}, {"tag": {"in": [3, 4]}}]
+        })
+        assert result == {"tag": {"in": []}}
+
+    def test_and_duplicate_nin_unions(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with duplicate nin on one field unions the exclusion lists (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"tag": {"nin": ["a", "b"]}}, {"tag": {"nin": ["b", "c"]}}]
+        })
+        assert result == {"tag": {"nin": ["a", "b", "c"]}}
+
+    def test_and_duplicate_ne_merges_into_nin_union(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """AND with duplicate ne (or ne meeting nin, either order) folds into a single nin union (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"status": {"ne": "a"}}, {"status": {"ne": "b"}}]
+        })
+        assert result == {"status": {"nin": ["a", "b"]}}
+        result = memory._process_metadata_filters({
+            "AND": [{"status": {"ne": "a"}}, {"status": {"nin": ["b", "c"]}}]
+        })
+        assert result == {"status": {"nin": ["a", "b", "c"]}}
+        result = memory._process_metadata_filters({
+            "AND": [{"status": {"nin": ["b", "c"]}}, {"status": {"ne": "a"}}]
+        })
+        assert result == {"status": {"nin": ["b", "c", "a"]}}
+
+    def test_and_operator_collision_keeps_other_operators(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """A colliding operator pair must not disturb different operators on the same field (issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"price": {"gt": 5}}, {"price": {"gt": 2}}, {"price": {"lt": 10}}]
+        })
+        assert result == {"price": {"gt": 5, "lt": 10}}
+
+    def test_and_eq_collision_last_wins(self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory):
+        """Non-mergeable eq collisions keep the newer value (documented last-wins limitation, issue #8085)."""
+        memory = self._make_memory(mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory)
+        result = memory._process_metadata_filters({
+            "AND": [{"status": {"eq": "active"}}, {"status": {"eq": "pending"}}]
+        })
+        assert result == {"status": {"eq": "pending"}}
+
 
 # --- Issue #3040: reset() should clean up graph database ---
 

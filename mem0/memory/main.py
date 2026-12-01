@@ -10,7 +10,7 @@ import uuid
 import warnings
 from copy import deepcopy
 from datetime import date, datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from pydantic import ValidationError
 
@@ -449,6 +449,53 @@ def _payload_is_expired(payload: Optional[Dict[str, Any]]) -> bool:
         return date.fromisoformat(str(expiration_date)) < datetime.now(timezone.utc).date()
     except ValueError:
         return False
+
+
+def _merge_operator_value(operator: str, existing: Any, new: Any) -> Tuple[str, Any]:
+    """Semantically combine two values of the same operator from AND'd filter conditions.
+
+    AND'd conditions are conjunctive, so a colliding operator must combine with the
+    existing one instead of silently overwriting it: range bounds tighten (larger
+    lower bound, smaller upper bound), ``in`` lists intersect, ``nin``/``ne``
+    exclusions union (``ne`` normalizes to ``nin``). Non-mergeable collisions
+    (e.g. ``eq`` + ``eq``) keep the newer value (documented last-wins limitation).
+
+    Returns the (possibly rewritten) operator and the merged value.
+    """
+    if operator in ("gt", "gte"):
+        return operator, max(existing, new)
+    if operator in ("lt", "lte"):
+        return operator, min(existing, new)
+    if operator == "in":
+        return operator, [item for item in new if item in existing]
+    if operator in ("ne", "nin"):
+        values = list(existing) if isinstance(existing, list) else [existing]
+        for item in new if isinstance(new, list) else [new]:
+            if item not in values:
+                values.append(item)
+        return "nin", values
+    return operator, new
+
+
+def _merge_filter_operators(target_ops: Dict[str, Any], new_ops: Dict[str, Any]) -> None:
+    """Merge incoming operator entries into a field's operator dict, combining collisions.
+
+    Same-operator collisions combine via :func:`_merge_operator_value`. ``ne`` and
+    ``nin`` express the same exclusion semantics, so they fold into a single ``nin``
+    key regardless of which one arrives first. Other new operators are added as-is.
+    """
+    for operator, value in new_ops.items():
+        if operator in target_ops:
+            merged_op, merged_val = _merge_operator_value(operator, target_ops[operator], value)
+            if merged_op != operator:
+                del target_ops[operator]
+            target_ops[merged_op] = merged_val
+        elif operator in ("ne", "nin") and ("ne" in target_ops or "nin" in target_ops):
+            existing_op = "ne" if "ne" in target_ops else "nin"
+            _, merged_val = _merge_operator_value(existing_op, target_ops.pop(existing_op), value)
+            target_ops["nin"] = merged_val
+        else:
+            target_ops[operator] = value
 
 
 setup_config()
@@ -1574,7 +1621,7 @@ class Memory(MemoryBase):
             """Merge source into target, deep-merging nested operator dicts for the same key."""
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    _merge_filter_operators(target[key], value)
                 else:
                     target[key] = value
 
@@ -3264,7 +3311,7 @@ class AsyncMemory(MemoryBase):
             """Merge source into target, deep-merging nested operator dicts for the same key."""
             for key, value in source.items():
                 if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
+                    _merge_filter_operators(target[key], value)
                 else:
                     target[key] = value
 
