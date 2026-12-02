@@ -13,7 +13,7 @@ class TurbopufferConfig(BaseModel):
         "cosine_distance",
         description="Distance metric for vector similarity ('cosine_distance' or 'euclidean_squared')",
     )
-    batch_size: int = Field(100, description="Batch size for bulk operations")
+    batch_size: int = Field(100, gt=0, description="Positive batch size for bulk operations")
     extra_params: Optional[Dict[str, Any]] = Field(
         None,
         description="Additional parameters for Turbopuffer client",

@@ -46,6 +46,9 @@ class TurbopufferDB(VectorStoreBase):
             batch_size (int, optional): Batch size for operations. Defaults to 100.
             extra_params (Dict, optional): Additional parameters for Turbopuffer client. Defaults to None.
         """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than 0")
+
         api_key = api_key or os.environ.get("TURBOPUFFER_API_KEY")
         if not api_key:
             raise ValueError(
