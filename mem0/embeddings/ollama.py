@@ -21,7 +21,7 @@ class OllamaEmbedding(EmbeddingBase):
 
     @staticmethod
     def _normalize_model_name(name: str) -> str:
-        return name if ":" in name else f"{name}:latest"
+        return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
     def _ensure_model_exists(self):
         """

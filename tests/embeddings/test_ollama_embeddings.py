@@ -4,6 +4,7 @@ import sys
 from unittest.mock import Mock, patch
 
 import pytest
+from ollama import ListResponse
 
 from mem0.configs.embeddings.base import BaseEmbedderConfig
 from mem0.embeddings.ollama import OllamaEmbedding
@@ -53,6 +54,34 @@ def test_ensure_model_exists_normalizes_latest_tag(mock_ollama_client):
     OllamaEmbedding(config)
 
     mock_ollama_client.pull.assert_not_called()
+
+
+@pytest.mark.parametrize("model_key", ["name", "model"])
+def test_ensure_model_exists_normalizes_latest_tag_after_registry_port(mock_ollama_client, model_key):
+    model = "localhost:5000/team/embed"
+    mock_ollama_client.list.return_value = {"models": [{model_key: f"{model}:latest"}]}
+
+    OllamaEmbedding(BaseEmbedderConfig(model=model))
+
+    mock_ollama_client.pull.assert_not_called()
+
+
+@pytest.mark.parametrize("tag", ["latest", "v2"])
+def test_ensure_model_exists_preserves_explicit_tag_after_registry_port(mock_ollama_client, tag):
+    model = f"localhost:5000/team/embed:{tag}"
+    mock_ollama_client.list.return_value = ListResponse(models=[{"model": model}])
+
+    OllamaEmbedding(BaseEmbedderConfig(model=model))
+
+    mock_ollama_client.pull.assert_not_called()
+
+
+def test_ensure_model_exists_pulls_missing_tag_after_registry_port(mock_ollama_client):
+    mock_ollama_client.list.return_value = ListResponse(models=[{"model": "localhost:5000/team/embed:v1"}])
+
+    OllamaEmbedding(BaseEmbedderConfig(model="localhost:5000/team/embed:v2"))
+
+    mock_ollama_client.pull.assert_called_once_with("localhost:5000/team/embed:v2")
 
 
 def test_embed_empty_response_raises(mock_ollama_client):
