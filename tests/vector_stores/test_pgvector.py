@@ -73,6 +73,37 @@ class TestPGVector(unittest.TestCase):
 
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
     @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    def test_init_quotes_credentials_with_special_characters(self, mock_psycopg_pool):
+        """A password containing URL delimiters must not change how the URL parses.
+
+        Regression for a password like ``p@ss:w/rd?%``: the ``@`` ended the
+        userinfo section, so the password became the host and the connection
+        failed before reaching the database.
+        """
+        PGVector(
+            dbname="mem0 db",
+            collection_name="test_collection",
+            embedding_model_dims=3,
+            user="user@corp",
+            password="p@ss:w/rd?%",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+        )
+
+        mock_psycopg_pool.assert_called_once_with(
+            conninfo=(
+                "postgresql://user%40corp:p%40ss%3Aw%2Frd%3F%25"
+                "@localhost:5432/mem0%20db"
+            ),
+            min_size=1,
+            max_size=5,
+            open=False,
+        )
+
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
     def test_init_does_not_block_on_unreachable_host_psycopg3(self, mock_psycopg_pool):
         """Regression test for issue #3950.
 
