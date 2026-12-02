@@ -1,4 +1,5 @@
 import type { Mistral } from "@mistralai/mistralai";
+import type { ResponseFormat } from "@mistralai/mistralai/models/components/responseformat";
 import { LLM, LLMResponse } from "./base";
 import { LLMConfig, Message } from "../types";
 import { loadPeer } from "../utils/load_peer";
@@ -62,7 +63,9 @@ export class MistralLLM implements LLM {
             : JSON.stringify(msg.content),
       })),
       ...(tools && { tools }),
-      ...(responseFormat && { response_format: responseFormat }),
+      ...(responseFormat && {
+        responseFormat: responseFormat as ResponseFormat,
+      }),
     });
 
     if (!response || !response.choices || response.choices.length === 0) {
