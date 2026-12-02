@@ -56,6 +56,19 @@ export class LangchainLLM implements LLM {
       "langchain-model";
   }
 
+  private contentToString(content: unknown): string {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        return block?.type === "text" && typeof block.text === "string"
+          ? block.text
+          : "";
+      })
+      .join("");
+  }
+
   async generateResponse(
     messages: Message[],
     response_format?: { type: string },
@@ -152,13 +165,17 @@ export class LangchainLLM implements LLM {
               : JSON.stringify(call.args),
         }));
         return {
-          content: response.content || "",
+          content: this.contentToString(response.content),
           role: "assistant",
           toolCalls: mappedToolCalls,
         };
-      } else if (response && typeof response.content === "string") {
+      } else if (
+        response &&
+        (typeof response.content === "string" ||
+          Array.isArray(response.content))
+      ) {
         // Standard text response
-        return response.content;
+        return this.contentToString(response.content);
       } else {
         // Fallback for unexpected formats
         return JSON.stringify(response);
@@ -172,9 +189,13 @@ export class LangchainLLM implements LLM {
     const langchainMessages = await convertToLangchainMessages(messages);
     try {
       const response = await this.llmInstance.invoke(langchainMessages);
-      if (response && typeof response.content === "string") {
+      if (
+        response &&
+        (typeof response.content === "string" ||
+          Array.isArray(response.content))
+      ) {
         return {
-          content: response.content,
+          content: this.contentToString(response.content),
           role: (response as BaseMessage).lc_id ? "assistant" : "assistant",
         };
       } else {
