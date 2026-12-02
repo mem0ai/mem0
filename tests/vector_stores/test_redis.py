@@ -78,6 +78,51 @@ def test_update_with_vector_includes_embedding():
     assert data_dict["embedding"] == expected_bytes
 
 
+def test_vector_only_update_preserves_stored_payload():
+    db, _ = _make_redis_db()
+    stored = {"memory": "keep me", "hash": "original", "created_at": 123, "metadata": '{"tag": "keep"}'}
+
+    def update_existing(script, numkeys, key, *fields):
+        stored.update(dict(zip(fields[::2], fields[1::2])))
+        return 1
+
+    db.client.eval.side_effect = update_existing
+
+    assert db.update(vector_id="test_id", vector=[0.5, 0.25]) is True
+    assert stored == {
+        "memory_id": "test_id",
+        "memory": "keep me",
+        "hash": "original",
+        "created_at": 123,
+        "metadata": '{"tag": "keep"}',
+        "embedding": np.array([0.5, 0.25], dtype=np.float32).tobytes(),
+    }
+
+
+def test_vector_only_update_missing_id_does_not_insert():
+    db, _ = _make_redis_db()
+    db.client.eval.return_value = 0
+
+    assert db.update(vector_id="missing", vector=[0.5, 0.25]) is False
+    assert set(_written_fields(db)) == {"memory_id", "embedding"}
+    db.index.load.assert_not_called()
+
+
+def test_vector_only_update_uses_acl_fallback_without_overwriting_payload():
+    import redis
+
+    db, _ = _make_redis_db()
+    db.client.eval.side_effect = redis.exceptions.NoPermissionError("NOPERM")
+    pipe = db.client.pipeline.return_value.__enter__.return_value
+    pipe.exists.return_value = True
+
+    assert db.update(vector_id="test_id", vector=[0.5, 0.25]) is True
+    assert pipe.hset.call_args.kwargs["mapping"] == {
+        "memory_id": "test_id",
+        "embedding": np.array([0.5, 0.25], dtype=np.float32).tobytes(),
+    }
+
+
 def test_search_with_none_filters_does_not_crash():
     """search() with the base-class default filters=None must run an unfiltered
     query, not raise. Regression: filters.items() on None raised AttributeError

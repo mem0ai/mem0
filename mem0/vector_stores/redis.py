@@ -251,27 +251,31 @@ class RedisDB(VectorStoreBase):
         self.index.drop_keys(f"{self.schema['index']['prefix']}:{vector_id}")
 
     def update(self, vector_id=None, vector=None, payload=None):
-        created_at_str = payload.get("created_at")
-        created_at_ts = int(datetime.fromisoformat(created_at_str).timestamp()) if created_at_str else 0
-        updated_at_str = payload.get("updated_at")
-        updated_at_ts = int(datetime.fromisoformat(updated_at_str).timestamp()) if updated_at_str else 0
-        data = {
-            "memory_id": vector_id,
-            "hash": payload.get("hash", ""),
-            "memory": payload.get("data", ""),
-            "created_at": created_at_ts,
-            "updated_at": updated_at_ts,
-        }
+        data = {"memory_id": vector_id}
+        if payload is not None:
+            created_at_str = payload.get("created_at")
+            created_at_ts = int(datetime.fromisoformat(created_at_str).timestamp()) if created_at_str else 0
+            updated_at_str = payload.get("updated_at")
+            updated_at_ts = int(datetime.fromisoformat(updated_at_str).timestamp()) if updated_at_str else 0
+            data.update(
+                {
+                    "hash": payload.get("hash", ""),
+                    "memory": payload.get("data", ""),
+                    "created_at": created_at_ts,
+                    "updated_at": updated_at_ts,
+                }
+            )
+
+            for field in ["agent_id", "run_id", "user_id"]:
+                if field in payload:
+                    data[field] = payload[field]
+
+            data["metadata"] = json.dumps({k: v for k, v in payload.items() if k not in excluded_keys})
 
         # Only update embedding if vector is provided
         if vector is not None:
             data["embedding"] = np.array(vector, dtype=np.float32).tobytes()
 
-        for field in ["agent_id", "run_id", "user_id"]:
-            if field in payload:
-                data[field] = payload[field]
-
-        data["metadata"] = json.dumps({k: v for k, v in payload.items() if k not in excluded_keys})
         key = f"{self.schema['index']['prefix']}:{vector_id}"
         try:
             return bool(self.client.eval(_HSET_IF_EXISTS, 1, key, *[x for item in data.items() for x in item]))
