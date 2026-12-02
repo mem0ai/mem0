@@ -1,5 +1,6 @@
 from typing import Optional
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class BaseRerankerConfig(BaseModel):
@@ -14,4 +15,13 @@ class BaseRerankerConfig(BaseModel):
     provider: Optional[str] = Field(default=None, description="The reranker provider to use")
     model: Optional[str] = Field(default=None, description="The reranker model to use")
     api_key: Optional[str] = Field(default=None, description="The API key for the reranker service")
-    top_k: Optional[int] = Field(default=None, description="Maximum number of documents to return after reranking")
+    top_k: Optional[int] = Field(
+        default=None, description="Positive maximum number of documents to return after reranking"
+    )
+
+    @field_validator("top_k")
+    @classmethod
+    def validate_top_k(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and value <= 0:
+            raise ValueError("top_k must be greater than 0 or None")
+        return value

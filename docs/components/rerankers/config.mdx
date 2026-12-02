@@ -13,6 +13,8 @@ All rerankers share these common configuration parameters:
 | `top_k`    | Maximum number of results to return after reranking | `int` | `None`   |
 | `api_key`  | API key for the reranker service                    | `str` | `None`   |
 
+For Python reranker configuration, `top_k` must be a positive integer or `None` (no configured limit). Per-call argument handling is unchanged.
+
 ## Provider-Specific Configuration
 
 ### Zero Entropy
