@@ -117,6 +117,61 @@ describe("CrossEncoderReranker", () => {
     expect(mockTokenizerFromPretrained).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["model", "tokenizer"])(
+    "retries a failed %s load and shares the recovered initialization",
+    async (failedComponent) => {
+      setupModel([[0.0], [2.0]]);
+      const loader =
+        failedComponent === "model"
+          ? mockModelFromPretrained
+          : mockTokenizerFromPretrained;
+      loader.mockRejectedValueOnce(new Error("temporary download failure"));
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const reranker = new CrossEncoderReranker({}, "default-model");
+
+      try {
+        await expect(reranker.rerank("q", ["a", "b"], 1)).resolves.toEqual([
+          { index: 0, rerankScore: 0.0 },
+        ]);
+
+        const recovered = await Promise.all([
+          reranker.rerank("q", ["a", "b"], 1),
+          reranker.rerank("q2", ["a", "b"], 1),
+        ]);
+
+        for (const results of recovered) {
+          expect(results).toEqual([{ index: 1, rerankScore: sigmoid(2.0) }]);
+        }
+        expect(mockModelFromPretrained).toHaveBeenCalledTimes(2);
+        expect(mockTokenizerFromPretrained).toHaveBeenCalledTimes(
+          failedComponent === "model" ? 1 : 2,
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    },
+  );
+
+  it("retains the loaded model after a scoring failure", async () => {
+    const { model } = setupModel([[0.0], [2.0]]);
+    model.mockRejectedValueOnce(new Error("temporary forward pass failure"));
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const reranker = new CrossEncoderReranker({}, "default-model");
+
+    try {
+      await expect(reranker.rerank("q", ["a", "b"], 1)).resolves.toEqual([
+        { index: 0, rerankScore: 0.0 },
+      ]);
+      await expect(reranker.rerank("q", ["a", "b"], 1)).resolves.toEqual([
+        { index: 1, rerankScore: sigmoid(2.0) },
+      ]);
+      expect(mockModelFromPretrained).toHaveBeenCalledTimes(1);
+      expect(mockTokenizerFromPretrained).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it("loads the default model, or the configured model when provided", async () => {
     setupModel([[0.5]]);
 

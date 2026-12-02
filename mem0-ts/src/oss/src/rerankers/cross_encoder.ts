@@ -44,7 +44,10 @@ export class CrossEncoderReranker implements Reranker {
         );
         const tokenizer = await AutoTokenizer.from_pretrained(this.modelId);
         return { model, tokenizer };
-      })();
+      })().catch((error) => {
+        this.loaded = undefined;
+        throw error;
+      });
     }
     return this.loaded;
   }
