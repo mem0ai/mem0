@@ -706,9 +706,11 @@ class AWSBedrockLLM(LLMBase):
         """Validate if the model is accessible."""
         try:
             # Try to invoke the model with a minimal request
-            if self.provider == "amazon" and "nova" in self.config.model.lower():
-                # Test Nova model with converse API
-                test_messages = [{"role": "user", "content": "test"}]
+            if self.provider in ("anthropic", "minimax") or (
+                self.provider == "amazon" and "nova" in self.config.model.lower()
+            ):
+                # Match the Converse API used by standard generation for these providers.
+                test_messages = [{"role": "user", "content": [{"text": "test"}]}]
                 self.client.converse(
                     modelId=self.config.model,
                     messages=test_messages,

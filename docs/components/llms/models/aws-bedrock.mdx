@@ -79,6 +79,10 @@ await memory.add(messages, { userId: 'alice', metadata: { category: 'movies' } }
   The TypeScript provider calls the Bedrock [Converse API](https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html), a single uniform interface across the current Bedrock model families. Streaming and `InvokeModel`-only models are not supported yet.
 </Note>
 
+### Access checks
+
+The Python provider's `validate_model_access()` uses a 10-token Converse request for Claude, Nova, and MiniMax models, matching their normal request format. Other model families retain their existing InvokeModel probe. The helper returns `False` when the SDK or service rejects the probe.
+
 ### Application inference profiles
 
 Bedrock resolves the model family from the model identifier. An application inference profile ARN ends in an opaque ID, so there is nothing to resolve from. Set `provider_override` (Python) / `providerOverride` (TypeScript) when your model is one:
