@@ -199,7 +199,7 @@ class S3Vectors(VectorStoreBase):
             "returnMetadata": True,
         }
         if top_k:
-            params["maxResults"] = top_k
+            params["maxResults"] = min(top_k, 1000)
 
         paginator = self.client.get_paginator("list_vectors")
         pages = paginator.paginate(**params)
