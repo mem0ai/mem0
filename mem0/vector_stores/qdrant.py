@@ -453,6 +453,8 @@ class Qdrant(VectorStoreBase):
 
     def search_batch(self, queries: list, vectors_list: list, top_k: int = 1, filters: dict = None):
         """Batch search using Qdrant's query_batch_points for efficiency."""
+        if len(queries) != len(vectors_list):
+            raise ValueError("queries and vectors_list must have the same length")
         query_filter = self._create_filter(filters) if filters else None
         requests = [
             models.QueryRequest(query=vec, filter=query_filter, limit=top_k, with_payload=True)

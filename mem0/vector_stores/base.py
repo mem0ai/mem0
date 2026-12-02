@@ -101,4 +101,6 @@ class VectorStoreBase(ABC):
         Returns:
             List of result lists, one per query.
         """
+        if len(queries) != len(vectors_list):
+            raise ValueError("queries and vectors_list must have the same length")
         return [self.search(q, v, top_k=top_k, filters=filters) for q, v in zip(queries, vectors_list)]
