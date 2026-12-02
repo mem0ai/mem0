@@ -2229,6 +2229,66 @@ class TestPGVector(unittest.TestCase):
 
         self.assertEqual(connection_string, "dbname=test user=postgres sslmode=require")
 
+    # Regression: credentials containing URI-reserved characters must be percent-encoded
+    # so libpq (which splits userinfo/host on the FIRST @) does not misparse the URI.
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    def test_credentials_percent_encoded_in_individual_params_uri(self, mock_connection_pool):
+        """Passwords with reserved chars are percent-encoded in the constructed URI."""
+        mock_connection_pool.return_value = MagicMock()
+
+        cases = [
+            ("Test@1234", "Test%401234", "literal @ sign"),
+            ("a:b", "a%3Ab", "colon"),
+            ("a/b", "a%2Fb", "slash (safe='' forces encoding)"),
+            ("a b", "a%20b", "space -> %20, not +"),
+            ("100%", "100%25", "percent itself"),
+        ]
+        for password, expected_encoded, desc in cases:
+            with self.subTest(password=password, desc=desc):
+                mock_connection_pool.reset_mock()
+                PGVector(
+                    dbname="test_db",
+                    collection_name="test_collection",
+                    embedding_model_dims=3,
+                    user="test_user",
+                    password=password,
+                    host="localhost",
+                    port=5432,
+                    diskann=False,
+                    hnsw=False,
+                    minconn=1,
+                    maxconn=4,
+                )
+                mock_connection_pool.assert_called_once()
+                conninfo = mock_connection_pool.call_args.kwargs["conninfo"]
+                self.assertIn(expected_encoded, conninfo)
+                # Exactly one @: the userinfo/host separator only — the password's
+                # reserved @ must have been encoded, not passed through verbatim.
+                self.assertEqual(conninfo.count("@"), 1)
+
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    def test_alphanumeric_password_not_modified(self, mock_connection_pool):
+        """Pure-alphanumeric passwords are unchanged by quote (backward compatible)."""
+        mock_connection_pool.return_value = MagicMock()
+
+        PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=3,
+            user="postgres",
+            password="postgres",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+            minconn=1,
+            maxconn=4,
+        )
+        conninfo = mock_connection_pool.call_args.kwargs["conninfo"]
+        self.assertEqual(conninfo, "postgresql://postgres:postgres@localhost:5432/test_db")
+
     # Enhanced Test for Index Creation with DiskANN
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
     @patch('mem0.vector_stores.pgvector.ConnectionPool')

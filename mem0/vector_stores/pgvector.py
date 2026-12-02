@@ -3,7 +3,7 @@ import logging
 import re
 from contextlib import contextmanager
 from typing import Any, List, Optional
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from pydantic import BaseModel
 
@@ -195,7 +195,9 @@ class PGVector(VectorStoreBase):
             if sslmode:
                 connection_string = _with_sslmode(connection_string, sslmode)
         else:
-            connection_string = f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
+            user_q = quote(user, safe='')
+            password_q = quote(password, safe='')
+            connection_string = f"postgresql://{user_q}:{password_q}@{host}:{port}/{dbname}"
             if sslmode:
                 connection_string = _with_sslmode(connection_string, sslmode)
         
