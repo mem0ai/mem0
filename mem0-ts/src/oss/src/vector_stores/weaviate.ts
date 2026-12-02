@@ -213,6 +213,7 @@ export class WeaviateDB implements VectorStore {
   async deleteCol(): Promise<void> {
     await this.initialize();
     await this._client.collections.delete(this._config.collectionName);
+    this._initPromise = undefined;
   }
 
   async list(
