@@ -132,6 +132,8 @@ class OllamaLLM(LLMBase):
             "num_predict": self.config.max_tokens,
             "top_p": self.config.top_p,
         }
+        if self.config.top_k is not None:
+            options["top_k"] = self.config.top_k
         params["options"] = options
 
         # Remove OpenAI-specific parameters that Ollama doesn't support

@@ -64,3 +64,5 @@ await memory.add(messages, { userId: "alice", metadata: { category: "movies" } }
 ## Config
 
 All available parameters for the `ollama` config are present in [Master List of All Params in Config](../config).
+
+For Python, `top_k` is forwarded to Ollama's sampling options and defaults to `1` in Mem0. Set it explicitly if you want a different sampling cutoff, for example `"top_k": 40` for Ollama's standard default. If `top_k` is `None`, Mem0 leaves the cutoff to Ollama or the model's Modelfile.
