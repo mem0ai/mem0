@@ -181,8 +181,8 @@ class S3Vectors(VectorStoreBase):
         return self._parse_output(vectors)[0]
 
     def list_cols(self):
-        response = self.client.list_indexes(vectorBucketName=self.vector_bucket_name)
-        return [idx["indexName"] for idx in response.get("indexes", [])]
+        pages = self.client.get_paginator("list_indexes").paginate(vectorBucketName=self.vector_bucket_name)
+        return [idx["indexName"] for page in pages for idx in page.get("indexes", [])]
 
     def delete_col(self):
         self.client.delete_index(vectorBucketName=self.vector_bucket_name, indexName=self.collection_name)
