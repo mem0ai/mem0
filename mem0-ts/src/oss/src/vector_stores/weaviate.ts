@@ -136,7 +136,10 @@ export class WeaviateDB implements VectorStore {
       properties: payloads[i],
       vectors: vector,
     }));
-    await this._col.data.insertMany(objects);
+    const result = await this._col.data.insertMany(objects);
+    if (result.hasErrors) {
+      throw new Error("Weaviate batch insert failed for one or more objects");
+    }
   }
 
   async search(
