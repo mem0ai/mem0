@@ -24,7 +24,7 @@ class BaseEmbedderConfig(ABC):
         model_kwargs: Optional[dict] = None,
         huggingface_base_url: Optional[str] = None,
         # AzureOpenAI specific
-        azure_kwargs: Optional[AzureConfig] = None,
+        azure_kwargs: Optional[Union[AzureConfig, Dict]] = None,
         http_client_proxies: Optional[Union[Dict, str]] = None,
         # VertexAI specific
         vertex_credentials_json: Optional[str] = None,
@@ -59,7 +59,7 @@ class BaseEmbedderConfig(ABC):
         :param openai_base_url: Openai base URL to be use, defaults to "https://api.openai.com/v1"
         :type openai_base_url: Optional[str], optional
         :param azure_kwargs: key-value arguments for the AzureOpenAI embedding model, defaults a dict inside init
-        :type azure_kwargs: Optional[Dict[str, Any]], defaults a dict inside init
+        :type azure_kwargs: Optional[Union[AzureConfig, Dict]], defaults a dict inside init
         :param http_client_proxies: The proxy server settings used to create self.http_client, defaults to None
         :type http_client_proxies: Optional[Dict | str], optional
         :param vertex_credentials_json: The path to the Vertex AI credentials JSON file, defaults to None
@@ -90,7 +90,7 @@ class BaseEmbedderConfig(ABC):
         self.model_kwargs = model_kwargs or {}
         self.huggingface_base_url = huggingface_base_url
         # AzureOpenAI specific
-        self.azure_kwargs = AzureConfig(**(azure_kwargs or {})) or {}
+        self.azure_kwargs = AzureConfig.model_validate(azure_kwargs or {})
 
         # VertexAI specific
         self.vertex_credentials_json = vertex_credentials_json
