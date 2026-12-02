@@ -17,8 +17,8 @@ Returns:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -394,6 +394,7 @@ def _clean_text(txt: str) -> str:
     txt = re.sub(r"^\*+\s*|\s*\*+$", "", txt.strip())
     txt = re.sub(r"\s*:+$", "", txt)
     txt = re.sub(r"^\d+\s*\.\s*", "", txt)
+    txt = re.sub(r"^\*+\s*|\s*\*+$", "", txt.strip())
     return " ".join(txt.split())
 
 
