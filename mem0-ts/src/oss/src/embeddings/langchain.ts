@@ -27,9 +27,14 @@ export class LangchainEmbedder implements Embedder {
     this.batchSize = (this.embedderInstance as any).batchSize;
   }
 
-  async embed(text: string): Promise<number[]> {
+  async embed(
+    text: string,
+    memoryAction?: "add" | "update" | "search",
+  ): Promise<number[]> {
     try {
-      // Use embedQuery for single text embedding
+      if (memoryAction === "add" || memoryAction === "update") {
+        return (await this.embedderInstance.embedDocuments([text]))[0];
+      }
       return await this.embedderInstance.embedQuery(text);
     } catch (error) {
       console.error("Error embedding text with Langchain Embedder:", error);

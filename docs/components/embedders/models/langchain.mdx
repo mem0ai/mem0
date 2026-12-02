@@ -76,6 +76,10 @@ await memory.add(messages, { userId: "alice", metadata: { category: "movies" } }
 ```
 </CodeGroup>
 
+<Note>
+  In the TypeScript SDK, memory creates and updates use LangChain's `embedDocuments()`, including single-memory writes. Searches use `embedQuery()`, so models that distinguish queries from documents receive the appropriate embedding task.
+</Note>
+
 ## Supported LangChain Embedding Providers
 
 LangChain supports a wide range of embedding providers, including:
