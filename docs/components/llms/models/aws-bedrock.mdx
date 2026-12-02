@@ -111,6 +111,10 @@ const config = {
 
 Without it, initialization raises `Unknown provider in model` (Python: `ValueError`; TypeScript: `Error`). Plain model IDs and cross-region inference profiles such as `us.anthropic.claude-sonnet-4-20250514-v1:0` still resolve automatically and need no override.
 
+### Model catalog
+
+The Python provider's `list_available_models()` returns the regional Bedrock catalog. Generating responses still requires a model family supported by the adapter.
+
 ### Config
 
 All available parameters for the `aws_bedrock` config are present in [Master List of All Params in Config](../config).

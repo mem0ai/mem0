@@ -668,7 +668,10 @@ class AWSBedrockLLM(LLMBase):
 
             models = []
             for model in response["modelSummaries"]:
-                provider = extract_provider(model["modelId"])
+                try:
+                    provider = extract_provider(model["modelId"])
+                except ValueError:
+                    provider = (model.get("providerName") or model["modelId"].split(".", 1)[0]).lower()
                 models.append(
                     {
                         "model_id": model["modelId"],
