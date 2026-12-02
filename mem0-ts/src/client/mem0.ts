@@ -655,11 +655,37 @@ export default class MemoryClient {
     } else if (runId) {
       to_delete = [{ type: "run", name: runId }];
     } else {
-      const entities = await this.users();
-      to_delete = entities.results.map((entity) => ({
-        type: entity.type,
-        name: entity.name,
-      }));
+      let pageUrl = `${this.host}/v1/entities/`;
+      const apiOrigin = new URL(pageUrl).origin;
+      let entities = await this.users();
+      while (true) {
+        for (const entity of entities.results) {
+          to_delete.push({ type: entity.type, name: entity.name });
+        }
+        if (!entities.next) break;
+        const nextPage = new URL(entities.next, pageUrl);
+        if (nextPage.origin !== apiOrigin) {
+          throw new Error(
+            "Entity pagination URL must use the configured API origin",
+          );
+        }
+        if (
+          typeof entities.next === "string" &&
+          entities.next.startsWith("?")
+        ) {
+          const previousScope = new URL(pageUrl).searchParams;
+          for (const key of ["org_id", "project_id"]) {
+            const value = previousScope.get(key);
+            if (!nextPage.searchParams.has(key) && value !== null) {
+              nextPage.searchParams.set(key, value);
+            }
+          }
+        }
+        pageUrl = nextPage.toString();
+        entities = await this._fetchWithErrorHandling(pageUrl, {
+          headers: this.headers,
+        });
+      }
     }
 
     if (to_delete.length === 0) {
