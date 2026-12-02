@@ -115,14 +115,27 @@ class AnthropicLLM(LLMBase):
         Returns:
             str: The generated response.
         """
-        # Separate system message from other messages
-        system_message = ""
+        # Separate system messages from other messages
+        system_messages = []
         filtered_messages = []
         for message in messages:
             if message["role"] == "system":
-                system_message = message["content"]
+                system_messages.append(message["content"])
             else:
                 filtered_messages.append(message)
+
+        system_message = ""
+        if len(system_messages) == 1:
+            system_message = system_messages[0]
+        elif system_messages:
+            system_message = []
+            for content in system_messages:
+                if isinstance(content, str):
+                    if content:
+                        system_message.append({"type": "text", "text": content})
+                else:
+                    system_message.extend(content)
+            system_message = system_message or ""
 
         params = self._get_supported_params(messages=messages, **kwargs)
         params.update(
