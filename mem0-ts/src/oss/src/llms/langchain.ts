@@ -141,7 +141,8 @@ export class LangchainLLM implements LLM {
       } else if (
         response &&
         response.tool_calls &&
-        Array.isArray(response.tool_calls)
+        Array.isArray(response.tool_calls) &&
+        response.tool_calls.length > 0
       ) {
         // Standard tool call response (no structured output used/failed)
         const mappedToolCalls = response.tool_calls.map((call: any) => ({
