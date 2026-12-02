@@ -279,6 +279,48 @@ def test_update_with_vector_includes_embedding(valkey_db, mock_valkey_client):
     assert kwargs["mapping"]["embedding"] == expected_bytes
 
 
+def test_vector_only_update_preserves_existing_payload(valkey_db, mock_valkey_client):
+    original = {
+        "memory_id": "test_id",
+        "hash": "old-hash",
+        "memory": "keep me",
+        "created_at": 123,
+        "updated_at": 456,
+        "user_id": "alice",
+        "metadata": '{"tag": "keep"}',
+    }
+    stored = original.copy()
+
+    def update_existing(script, numkeys, key, *fields):
+        stored.update(dict(zip(fields[::2], fields[1::2])))
+        return 1
+
+    mock_valkey_client.eval.side_effect = update_existing
+
+    assert valkey_db.update("test_id", vector=[0.5, 0.25]) is True
+    assert stored == {**original, "embedding": np.array([0.5, 0.25], dtype=np.float32).tobytes()}
+
+
+def test_vector_only_update_missing_id_does_not_insert(valkey_db, mock_valkey_client):
+    mock_valkey_client.eval.return_value = 0
+
+    assert valkey_db.update("missing", vector=[0.5, 0.25]) is False
+    assert set(_update_call(mock_valkey_client)[1]["mapping"]) == {"memory_id", "embedding"}
+    mock_valkey_client.hset.assert_not_called()
+
+
+def test_vector_only_update_acl_fallback_preserves_payload(valkey_db, mock_valkey_client):
+    mock_valkey_client.eval.side_effect = NoPermissionError("NOPERM")
+    pipe = mock_valkey_client.pipeline.return_value.__enter__.return_value
+    pipe.exists.return_value = True
+
+    assert valkey_db.update("test_id", vector=[0.5, 0.25]) is True
+    assert pipe.hset.call_args.kwargs["mapping"] == {
+        "memory_id": "test_id",
+        "embedding": np.array([0.5, 0.25], dtype=np.float32).tobytes(),
+    }
+
+
 def test_update_missing_id_returns_false_without_writing(valkey_db, mock_valkey_client):
     """A memory deleted after Memory read it must stay deleted: the only write is the
     script that checks the key exists, and a missing key reports False."""
