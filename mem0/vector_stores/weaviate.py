@@ -50,7 +50,10 @@ class Weaviate(VectorStoreBase):
             additional_headers (dict, optional): Additional headers for requests. Defaults to None.
         """
         if "localhost" in cluster_url:
-            self.client = weaviate.connect_to_local(headers=additional_headers)
+            parsed = urlparse(cluster_url)
+            self.client = weaviate.connect_to_local(
+                host=parsed.hostname or "localhost", port=parsed.port or 8080, headers=additional_headers
+            )
         elif auth_client_secret:
             self.client = weaviate.connect_to_weaviate_cloud(
                 cluster_url=cluster_url,
