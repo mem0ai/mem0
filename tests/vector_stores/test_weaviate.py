@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import dotenv
 import httpx
 import weaviate
+from weaviate.connect import ConnectionParams
 from weaviate.exceptions import UnexpectedStatusCodeError
 
 from mem0.vector_stores.weaviate import Weaviate
@@ -190,7 +191,10 @@ class TestWeaviateDB(unittest.TestCase):
 
         mock_collection2 = MagicMock()
         mock_collection2.name = "collection2"
-        self.client_mock.collections.list_all.return_value = [mock_collection1, mock_collection2]
+        self.client_mock.collections.list_all.return_value = {
+            "collection1": mock_collection1,
+            "collection2": mock_collection2,
+        }
 
         result = self.weaviate_db.list_cols()
         expected = {"collections": [{"name": "collection1"}, {"name": "collection2"}]}
@@ -202,12 +206,36 @@ class TestWeaviateDB(unittest.TestCase):
     def test_list_cols_does_not_print(self):
         mock_collection = MagicMock()
         mock_collection.name = "collection1"
-        self.client_mock.collections.list_all.return_value = [mock_collection]
+        self.client_mock.collections.list_all.return_value = {"collection1": mock_collection}
 
         with patch("builtins.print") as mock_print:
             self.weaviate_db.list_cols()
 
         mock_print.assert_not_called()
+
+    def test_list_cols_uses_sdk_collection_mapping(self):
+        client = weaviate.WeaviateClient(
+            connection_params=ConnectionParams.from_url("http://localhost:8080", 50051), skip_init_checks=True
+        )
+        response = httpx.Response(
+            200,
+            json={"classes": [{"class": "Memories", "properties": []}, {"class": "Entities", "properties": []}]},
+            request=httpx.Request("GET", "http://localhost:8080/v1/schema"),
+        )
+        self.weaviate_db.client = client
+
+        try:
+            with patch.object(client._connection, "get", return_value=response):
+                result = self.weaviate_db.list_cols()
+        finally:
+            client.close()
+
+        assert sorted(collection["name"] for collection in result["collections"]) == ["Entities", "Memories"]
+
+    def test_list_cols_returns_empty_collection_mapping(self):
+        self.client_mock.collections.list_all.return_value = {}
+
+        assert self.weaviate_db.list_cols() == {"collections": []}
 
     def test_delete_col(self):
         self.weaviate_db.delete_col()
