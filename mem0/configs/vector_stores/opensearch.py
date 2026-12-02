@@ -28,8 +28,8 @@ class OpenSearchConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def validate_auth(cls, values: Dict[str, Any]) -> Dict[str, Any]:
-        # Check if host is provided
-        if not values.get("host"):
+        # Use the field default when host is omitted.
+        if not values.get("host", cls.model_fields["host"].default):
             raise ValueError("Host must be provided for OpenSearch")
 
         return values
