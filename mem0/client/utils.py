@@ -1,7 +1,10 @@
 import inspect
 import json
 import logging
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import wraps
+from math import ceil
 
 import httpx
 
@@ -50,7 +53,14 @@ def _handle_http_error(e):
             try:
                 debug_info["retry_after"] = int(retry_after)
             except ValueError:
-                pass
+                try:
+                    retry_at = parsedate_to_datetime(retry_after)
+                    if retry_at.tzinfo is None:
+                        retry_at = retry_at.replace(tzinfo=timezone.utc)
+                    delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+                    debug_info["retry_after"] = max(0, ceil(delay))
+                except (TypeError, ValueError, OverflowError):
+                    pass
 
         for header in ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]:
             value = e.response.headers.get(header)
