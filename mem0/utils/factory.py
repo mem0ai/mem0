@@ -2,6 +2,8 @@ import importlib
 import inspect
 from typing import Dict, Optional, Union
 
+from pydantic import BaseModel
+
 from mem0.configs.embeddings.base import BaseEmbedderConfig
 from mem0.configs.llms.anthropic import AnthropicConfig
 from mem0.configs.llms.aws_bedrock import AWSBedrockConfig
@@ -108,6 +110,13 @@ class LlmFactory:
                 # Only forward reasoning fields to provider configs that accept them
                 # (explicitly or via **kwargs); others would raise on unexpected kwargs.
                 params = inspect.signature(config_class).parameters
+                if isinstance(config, config_class):
+                    for name in params:
+                        if hasattr(config, name):
+                            value = getattr(config, name)
+                            config_dict[name] = (
+                                value.model_dump(exclude_unset=True) if isinstance(value, BaseModel) else value
+                            )
                 accepts_kwargs = any(p.kind == p.VAR_KEYWORD for p in params.values())
                 if accepts_kwargs or "reasoning_effort" in params:
                     config_dict["reasoning_effort"] = config.reasoning_effort
