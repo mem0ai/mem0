@@ -38,7 +38,7 @@ export class MistralLLM implements LLM {
           if (chunk.type === "text") {
             return chunk.text;
           } else {
-            return JSON.stringify(chunk);
+            return "";
           }
         })
         .join("");
