@@ -66,3 +66,5 @@ await memory.add(messages, { userId: 'alice', metadata: { category: 'movies' } }
 ## Config
 
 All available parameters for the `litellm` config are present in [Master List of All Params in Config](../config).
+
+For Python, supply `api_key` in the LLM configuration to use a configured key. It takes precedence over provider environment variables. When the key is omitted, LiteLLM resolves credentials for the selected provider from its usual environment settings.
