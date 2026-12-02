@@ -165,6 +165,11 @@ class S3Vectors(VectorStoreBase):
             except Exception as e:
                 logger.error(f"update: failed to fetch existing vector for {vector_id}: {e}")
                 return
+        elif payload is None:
+            existing = self.get(vector_id)
+            if existing is None:
+                return False
+            payload = existing.payload or {}
         self.insert(vectors=[vector], payloads=[payload], ids=[vector_id])
 
     def get(self, vector_id) -> Optional[OutputData]:
