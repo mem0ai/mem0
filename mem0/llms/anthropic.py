@@ -1,4 +1,5 @@
 import os
+from inspect import Parameter, signature
 from typing import Dict, List, Optional, Union
 
 try:
@@ -92,6 +93,11 @@ class AnthropicLLM(LLMBase):
                 params["top_p"] = self.config.top_p
 
         params.update(kwargs)
+        sdk_parameters = signature(self.client.messages.create).parameters
+        if not any(parameter.kind == Parameter.VAR_KEYWORD for parameter in sdk_parameters.values()):
+            for name in ("temperature", "top_p"):
+                if name not in sdk_parameters:
+                    params.pop(name, None)
         return params
 
     def generate_response(
