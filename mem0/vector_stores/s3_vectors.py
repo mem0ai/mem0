@@ -105,11 +105,12 @@ class S3Vectors(VectorStoreBase):
                     "metadata": payloads[i] if payloads else {},
                 }
             )
-        self.client.put_vectors(
-            vectorBucketName=self.vector_bucket_name,
-            indexName=self.collection_name,
-            vectors=vectors_to_put,
-        )
+        for start in range(0, len(vectors_to_put), 500):
+            self.client.put_vectors(
+                vectorBucketName=self.vector_bucket_name,
+                indexName=self.collection_name,
+                vectors=vectors_to_put[start : start + 500],
+            )
 
     def search(self, query, vectors, top_k=5, filters=None):
         params = {
