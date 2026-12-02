@@ -4,6 +4,8 @@ import pytest
 
 pytest.importorskip("anthropic", reason="anthropic package not installed")
 
+from anthropic.types import Message, TextBlock, ThinkingBlock, ToolUseBlock, Usage
+
 from mem0.configs.llms.anthropic import AnthropicConfig
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.llms.anthropic import AnthropicLLM
@@ -214,6 +216,78 @@ def test_generate_response_returns_text_for_plain_text_response(mock_anthropic_c
     mock_anthropic_client.messages.create.return_value = mock_response
 
     assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "Hello!"
+
+
+@pytest.mark.parametrize("tools", [None, [{"name": "store_fact", "input_schema": {"type": "object"}}]])
+def test_generate_response_preserves_all_text_blocks(mock_anthropic_client, tools):
+    llm = AnthropicLLM(AnthropicConfig(api_key="test-key"))
+    mock_anthropic_client.messages.create.return_value = Message(
+        id="msg-test",
+        type="message",
+        role="assistant",
+        model=llm.config.model,
+        content=[
+            ThinkingBlock(type="thinking", thinking="private reasoning", signature="test-signature"),
+            TextBlock(type="text", text="The grass is green"),
+            TextBlock(type="text", text=" and the sky is blue."),
+        ],
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+
+    result = llm.generate_response([{"role": "user", "content": "Summarize the document."}], tools=tools)
+
+    expected_text = "The grass is green and the sky is blue."
+    assert result == ({"content": expected_text, "tool_calls": []} if tools else expected_text)
+
+
+def test_generate_response_preserves_text_around_tool_calls(mock_anthropic_client):
+    llm = AnthropicLLM(AnthropicConfig(api_key="test-key"))
+    mock_anthropic_client.messages.create.return_value = Message(
+        id="msg-test",
+        type="message",
+        role="assistant",
+        model=llm.config.model,
+        content=[
+            TextBlock(type="text", text="Saving the first fact. "),
+            ToolUseBlock(type="tool_use", id="tool-1", name="store_fact", input={"fact": "grass is green"}),
+            TextBlock(type="text", text="Saving the second fact."),
+            ToolUseBlock(type="tool_use", id="tool-2", name="store_fact", input={"fact": "sky is blue"}),
+        ],
+        stop_reason="tool_use",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+
+    result = llm.generate_response(
+        [{"role": "user", "content": "Save both facts."}],
+        tools=[{"name": "store_fact", "input_schema": {"type": "object"}}],
+    )
+
+    assert result == {
+        "content": "Saving the first fact. Saving the second fact.",
+        "tool_calls": [
+            {"name": "store_fact", "arguments": {"fact": "grass is green"}},
+            {"name": "store_fact", "arguments": {"fact": "sky is blue"}},
+        ],
+    }
+
+
+@pytest.mark.parametrize("tools", [None, [{"name": "store_fact", "input_schema": {"type": "object"}}]])
+def test_generate_response_preserves_no_text_result(mock_anthropic_client, tools):
+    llm = AnthropicLLM(AnthropicConfig(api_key="test-key"))
+    mock_anthropic_client.messages.create.return_value = Message(
+        id="msg-test",
+        type="message",
+        role="assistant",
+        model=llm.config.model,
+        content=[],
+        stop_reason="end_turn",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+
+    result = llm.generate_response([{"role": "user", "content": "Hi"}], tools=tools)
+
+    assert result == ({"content": None, "tool_calls": []} if tools else "")
 
 
 def test_enable_sampling_parameters_respects_explicit_override(mock_anthropic_client):

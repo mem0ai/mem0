@@ -141,19 +141,13 @@ class AnthropicLLM(LLMBase):
         return self._parse_response(response, tools)
 
     def _parse_response(self, response, tools):
+        text_blocks = [block.text for block in response.content if block.type == "text"]
+        content = "".join(text_blocks)
         if tools:
-            result = {"content": None, "tool_calls": []}
+            result = {"content": content if text_blocks else None, "tool_calls": []}
             for block in response.content:
-                if block.type == "text":
-                    result["content"] = block.text
-                elif block.type == "tool_use":
+                if block.type == "tool_use":
                     result["tool_calls"].append({"name": block.name, "arguments": block.input})
             return result
 
-        # Thinking-enabled responses put a thinking block before the text
-        # block, and a response can carry no text block at all, so find the
-        # text block like the tools branch above instead of indexing content[0].
-        for block in response.content:
-            if block.type == "text":
-                return block.text
-        return ""
+        return content
