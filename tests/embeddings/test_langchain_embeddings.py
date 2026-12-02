@@ -11,9 +11,11 @@ from mem0.embeddings.langchain import LangchainEmbedding  # noqa: E402
 class DummyEmbeddings(Embeddings):
     def __init__(self):
         self.queries = []
+        self.documents = []
 
     def embed_documents(self, texts):
-        return [[0.1, 0.2, 0.3] for _ in texts]
+        self.documents.extend(texts)
+        return [[0.9, 0.8, 0.7] for _ in texts]
 
     def embed_query(self, text):
         self.queries.append(text)
@@ -40,22 +42,42 @@ def test_embed_delegates_to_embed_query():
     model = DummyEmbeddings()
     embedder = LangchainEmbedding(BaseEmbedderConfig(model=model))
 
-    assert embedder.embed("hello", "add") == [0.1, 0.2, 0.3]
+    assert embedder.embed("hello", "search") == [0.1, 0.2, 0.3]
     assert model.queries == ["hello"]
 
 
-def test_memory_action_never_reaches_the_model():
+def test_omitted_memory_action_keeps_query_embedding():
     model = DummyEmbeddings()
     embedder = LangchainEmbedding(BaseEmbedderConfig(model=model))
 
-    embedder.embed("hello", memory_action="add")
+    embedder.embed("hello")
 
     assert model.queries == ["hello"]
 
 
-def test_embed_batch_falls_back_to_sequential_embed():
+@pytest.mark.parametrize("memory_action", ["add", "update"])
+def test_write_actions_use_document_embedding(memory_action):
     model = DummyEmbeddings()
     embedder = LangchainEmbedding(BaseEmbedderConfig(model=model))
 
-    assert embedder.embed_batch(["a", "b"]) == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+    assert embedder.embed("hello", memory_action) == [0.9, 0.8, 0.7]
+    assert model.documents == ["hello"]
+    assert model.queries == []
+
+
+def test_embed_batch_preserves_document_actions():
+    model = DummyEmbeddings()
+    embedder = LangchainEmbedding(BaseEmbedderConfig(model=model))
+
+    assert embedder.embed_batch(["a", "b"]) == [[0.9, 0.8, 0.7], [0.9, 0.8, 0.7]]
+    assert model.documents == ["a", "b"]
+    assert model.queries == []
+
+
+def test_embed_batch_preserves_search_action():
+    model = DummyEmbeddings()
+    embedder = LangchainEmbedding(BaseEmbedderConfig(model=model))
+
+    assert embedder.embed_batch(["a", "b"], "search") == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
     assert model.queries == ["a", "b"]
+    assert model.documents == []

@@ -32,4 +32,6 @@ class LangchainEmbedding(EmbeddingBase):
             list: The embedding vector.
         """
 
+        if memory_action in ("add", "update"):
+            return self.langchain_model.embed_documents([text])[0]
         return self.langchain_model.embed_query(text)
