@@ -107,7 +107,7 @@ Here are the parameters available for configuring Pinecone:
 | `serverlessConfig` | Configuration for serverless deployment (`cloud`, `region`) | `undefined` |
 | `podConfig` | Configuration for pod-based deployment (`environment`, `podType`, `pods`, `replicas`, `shards`) | `undefined` |
 | `metric` | Distance metric for vector similarity (`cosine`, `dotproduct`, `euclidean`) | `"cosine"` |
-| `batchSize` | Batch size for insert operations | `100` |
+| `batchSize` | Positive integer batch size for insert operations | `100` |
 | `namespace` | Namespace for the collection, useful for multi-tenancy. | `undefined` |
 | `extraParams` | Extra parameters spread into the Pinecone `createIndex` call | `{}` |
 </Tab>

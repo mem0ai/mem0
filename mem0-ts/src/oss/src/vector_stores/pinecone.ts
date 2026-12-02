@@ -61,7 +61,11 @@ export class PineconeDB implements VectorStore {
     this.collectionName = config.collectionName;
     this.dimension = config.embeddingModelDims || config.dimension || 1536;
     this.metric = config.metric || "cosine";
-    this.batchSize = config.batchSize || 100;
+    const batchSize = config.batchSize ?? 100;
+    if (!Number.isInteger(batchSize) || batchSize <= 0) {
+      throw new Error("Pinecone batchSize must be a positive integer");
+    }
+    this.batchSize = batchSize;
     this.namespace = config.namespace || "";
     this.serverlessConfig = config.serverlessConfig;
     this.podConfig = config.podConfig;
