@@ -268,6 +268,8 @@ class RerankerFactory:
             config = config_class(**kwargs)
         elif isinstance(config, dict):
             config = config_class(**config, **kwargs)
+        elif isinstance(config, BaseRerankerConfig) and not isinstance(config, config_class):
+            config = config_class(**{**config.model_dump(exclude_unset=True), **kwargs})
         elif not isinstance(config, BaseRerankerConfig):
             raise ValueError(f"Config must be a {config_class.__name__} instance or dict")
 
