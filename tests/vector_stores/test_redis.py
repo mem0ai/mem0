@@ -307,10 +307,12 @@ def test_build_filter_scalar_equality_unchanged():
 
 
 def test_build_filter_empty_and_none_match_all():
-    """No filters, an empty dict, or all-None values yield no expression."""
+    """No filters, an empty dict, or all-None/wildcard values yield no expression."""
     assert _build(None) is None
     assert _build({}) is None
     assert _build({"user_id": None}) is None
+    assert _build({"agent_id": "*"}) is None
+    assert str(_build({"user_id": "alice", "agent_id": "*"})) == "@user_id:{alice}"
 
 
 def test_build_filter_list_is_membership():

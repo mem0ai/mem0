@@ -61,7 +61,8 @@ def _build_filter_expression(filters):
 
     Supports scalar equality, list membership, per-field operator dicts
     (eq/ne/gt/gte/lt/lte/in/nin/contains/icontains) and a top-level ``$or``.
-    ``None`` values are skipped so an all-``None`` filter matches everything.
+    ``None`` and ``"*"`` wildcard values are skipped so an all-``None`` or
+    wildcard-only filter matches everything.
     ``$not`` is rejected: redisvl cannot negate a compound expression, so it
     must fail loudly rather than be silently dropped.
     """
@@ -77,7 +78,7 @@ def _build_filter_expression(filters):
             continue
         if key == "$not":
             raise ValueError("Redis vector store does not support the $not filter operator")
-        if value is None:
+        if value is None or value == "*":
             continue
         conditions.append(_build_condition(key, value))
 
