@@ -453,11 +453,11 @@ class Project(BaseProject):
             "client.project.update",
             self,
             {
-                "custom_instructions": custom_instructions,
-                "custom_categories": custom_categories,
+                "has_custom_instructions": custom_instructions is not None,
+                "has_custom_categories": custom_categories is not None,
                 "multilingual": multilingual,
-                "decay": decay,
-                "agent_custom_instructions": agent_custom_instructions,
+                "has_decay": decay is not None,
+                "has_agent_custom_instructions": agent_custom_instructions is not None,
                 "sync_type": "sync",
             },
         )
@@ -547,7 +547,7 @@ class Project(BaseProject):
         capture_client_event(
             "client.project.add_member",
             self,
-            {"email": email, "role": role, "sync_type": "sync"},
+            {"role": role, "sync_type": "sync"},
         )
         return response.json()
 
@@ -583,7 +583,7 @@ class Project(BaseProject):
         capture_client_event(
             "client.project.update_member",
             self,
-            {"email": email, "role": role, "sync_type": "sync"},
+            {"role": role, "sync_type": "sync"},
         )
         return response.json()
 
@@ -777,11 +777,11 @@ class AsyncProject(BaseProject):
             "client.project.update",
             self,
             {
-                "custom_instructions": custom_instructions,
-                "custom_categories": custom_categories,
+                "has_custom_instructions": custom_instructions is not None,
+                "has_custom_categories": custom_categories is not None,
                 "multilingual": multilingual,
-                "decay": decay,
-                "agent_custom_instructions": agent_custom_instructions,
+                "has_decay": decay is not None,
+                "has_agent_custom_instructions": agent_custom_instructions is not None,
                 "sync_type": "async",
             },
         )
@@ -871,7 +871,7 @@ class AsyncProject(BaseProject):
         capture_client_event(
             "client.project.add_member",
             self,
-            {"email": email, "role": role, "sync_type": "async"},
+            {"role": role, "sync_type": "async"},
         )
         return response.json()
 
@@ -907,7 +907,7 @@ class AsyncProject(BaseProject):
         capture_client_event(
             "client.project.update_member",
             self,
-            {"email": email, "role": role, "sync_type": "async"},
+            {"role": role, "sync_type": "async"},
         )
         return response.json()
 
