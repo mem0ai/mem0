@@ -87,7 +87,15 @@ export function ensureConfigDir(): string {
 	return CONFIG_DIR;
 }
 
-export function loadConfig(): Mem0Config {
+/**
+ * Load config from file, applying env var overrides unless told not to.
+ *
+ * Pass `{ applyEnvOverrides: false }` to get exactly what is on disk, e.g. before
+ * writing a cache field back so transient `MEM0_*` env values are not persisted.
+ */
+export function loadConfig({
+	applyEnvOverrides = true,
+}: { applyEnvOverrides?: boolean } = {}): Mem0Config {
 	const config = createDefaultConfig();
 
 	if (fs.existsSync(CONFIG_FILE)) {
@@ -117,6 +125,8 @@ export function loadConfig(): Mem0Config {
 		config.agentRush.acknowledgedAt = agentRush.acknowledged_at ?? "";
 	}
 
+	if (!applyEnvOverrides) return config;
+
 	// Environment variable overrides
 	if (process.env.MEM0_API_KEY)
 		config.platform.apiKey = process.env.MEM0_API_KEY;
@@ -131,7 +141,15 @@ export function loadConfig(): Mem0Config {
 	return config;
 }
 
-export function saveConfig(config: Mem0Config): void {
+/**
+ * Write config to disk with secure permissions. With `syncPlugins` (the default)
+ * the api_key is also propagated to existing Claude Code plugin and shell rc
+ * entries; cache-only writes turn this off.
+ */
+export function saveConfig(
+	config: Mem0Config,
+	{ syncPlugins = true }: { syncPlugins?: boolean } = {},
+): void {
 	ensureConfigDir();
 
 	const data = {
@@ -167,7 +185,7 @@ export function saveConfig(config: Mem0Config): void {
 	// shell rc exports). Idempotent — updates only EXISTING entries; never
 	// creates new ones. Best-effort: errors swallowed so config.json is
 	// always authoritative, never blocked by plugin-state issues.
-	if (config.platform.apiKey) {
+	if (syncPlugins && config.platform.apiKey) {
 		try {
 			// eslint-disable-next-line @typescript-eslint/no-require-imports
 			const { syncApiKey } = require("./plugin-sync.js");
@@ -176,6 +194,26 @@ export function saveConfig(config: Mem0Config): void {
 			/* swallow */
 		}
 	}
+}
+
+/**
+ * Persist cache-only fields (resolved email, telemetry id) and nothing else.
+ *
+ * Reads the on-disk config without env overrides and skips the plugin/shell
+ * sync, so a background cache refresh never writes MEM0_API_KEY / MEM0_BASE_URL
+ * (or --api-key / --base-url) to disk or rewrites Claude/shell configs.
+ */
+export function updateCachedMetadata({
+	userEmail,
+	anonymousId,
+}: {
+	userEmail?: string;
+	anonymousId?: string;
+}): void {
+	const config = loadConfig({ applyEnvOverrides: false });
+	if (userEmail !== undefined) config.platform.userEmail = userEmail;
+	if (anonymousId !== undefined) config.telemetry.anonymousId = anonymousId;
+	saveConfig(config, { syncPlugins: false });
 }
 
 export function redactKey(key: string): string {

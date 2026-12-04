@@ -11,7 +11,7 @@ import { Command } from "commander";
 import { AuthError, type Backend, getBackend } from "./backend/index.js";
 import { colors, printError, printWarning } from "./branding.js";
 import type { Mem0Config } from "./config.js";
-import { loadConfig, saveConfig } from "./config.js";
+import { loadConfig, updateCachedMetadata } from "./config.js";
 import { richFormatHelp } from "./help.js";
 import {
 	isAgentMode,
@@ -65,7 +65,7 @@ async function getBackendAndConfig(
 			if (config.platform.userEmail !== email) {
 				config.platform.userEmail = email;
 				try {
-					saveConfig(config);
+					updateCachedMetadata({ userEmail: email });
 				} catch {
 					/* ignore */
 				}
