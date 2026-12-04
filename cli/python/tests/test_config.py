@@ -46,6 +46,33 @@ class TestConfig:
         loaded = load_config()
         assert loaded.platform.api_key == "m0-test-key"
 
+    def test_non_ascii_config_round_trip_under_non_utf8_locale(self, isolate_config, monkeypatch):
+        import builtins
+        import json
+
+        from mem0_cli.config import CONFIG_FILE, ensure_config_dir
+
+        ensure_config_dir()
+        raw_config = {
+            "version": 1,
+            "platform": {"api_key": "m0-test-key", "user_email": "josé@example.com"},
+            "defaults": {"user_id": "用户-Ω"},
+        }
+        CONFIG_FILE.write_text(json.dumps(raw_config, ensure_ascii=False), encoding="utf-8")
+
+        real_open = builtins.open
+
+        def non_utf8_open(file, mode="r", *args, **kwargs):
+            if "encoding" not in kwargs:
+                kwargs["encoding"] = "cp1252"
+            return real_open(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", non_utf8_open)
+
+        loaded = load_config()
+        assert loaded.platform.user_email == "josé@example.com"
+        assert loaded.defaults.user_id == "用户-Ω"
+
     def test_env_var_override(self, isolate_config, monkeypatch):
         config = Mem0Config()
         config.platform.api_key = "file-key"
