@@ -199,3 +199,104 @@ class TestResolveIds:
         config.defaults.user_id = ""
         ids = _resolve_ids(config, user_id=None)
         assert ids["user_id"] is None
+
+
+# ── Cache refreshes must not persist env credentials (#8079) ───────────────
+
+
+def _write_disk_config(api_key: str = "m0-disk-key", email: str = "old@example.com") -> None:
+    from mem0_cli.config import Mem0Config, save_config
+
+    config = Mem0Config()
+    config.platform.api_key = api_key
+    config.platform.user_email = email
+    save_config(config, sync_plugins=False)
+
+
+def _read_disk_config() -> dict:
+    import json
+
+    from mem0_cli import config as config_module
+
+    return json.loads(config_module.CONFIG_FILE.read_text())
+
+
+def _patch_backend(monkeypatch, email: str):
+    from unittest.mock import MagicMock
+
+    backend = MagicMock()
+    backend.ping.return_value = {"user_email": email}
+    monkeypatch.setattr("mem0_cli.backend.get_backend", lambda config: backend)
+
+
+def test_email_refresh_does_not_persist_env_credentials(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mem0_cli.app import _get_backend_and_config
+
+    _write_disk_config()
+    monkeypatch.setenv("MEM0_API_KEY", "m0-env-key")
+    monkeypatch.setenv("MEM0_BASE_URL", "https://env.example.com")
+    sync = MagicMock()
+    monkeypatch.setattr("mem0_cli.plugin_sync.sync_api_key", sync)
+    _patch_backend(monkeypatch, "new@example.com")
+
+    _, config = _get_backend_and_config()
+
+    assert config.platform.api_key == "m0-env-key"  # still used for this run
+    platform = _read_disk_config()["platform"]
+    assert platform["user_email"] == "new@example.com"
+    assert platform["api_key"] == "m0-disk-key"
+    assert platform["base_url"] == "https://api.mem0.ai"
+    sync.assert_not_called()
+
+
+def test_email_refresh_does_not_persist_api_key_flag(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mem0_cli.app import _get_backend_and_config
+
+    _write_disk_config()
+    sync = MagicMock()
+    monkeypatch.setattr("mem0_cli.plugin_sync.sync_api_key", sync)
+    _patch_backend(monkeypatch, "new@example.com")
+
+    _get_backend_and_config(api_key="m0-flag-key", base_url="https://flag.example.com")
+
+    platform = _read_disk_config()["platform"]
+    assert platform["api_key"] == "m0-disk-key"
+    assert platform["base_url"] == "https://api.mem0.ai"
+    sync.assert_not_called()
+
+
+def test_telemetry_anonymous_id_does_not_persist_env_credentials(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mem0_cli.telemetry import _get_or_create_anonymous_id
+
+    _write_disk_config()
+    monkeypatch.setenv("MEM0_API_KEY", "m0-env-key")
+    sync = MagicMock()
+    monkeypatch.setattr("mem0_cli.plugin_sync.sync_api_key", sync)
+
+    anon_id = _get_or_create_anonymous_id()
+
+    data = _read_disk_config()
+    assert data["telemetry"]["anonymous_id"] == anon_id
+    assert data["platform"]["api_key"] == "m0-disk-key"
+    sync.assert_not_called()
+
+
+def test_explicit_save_config_still_syncs_plugins(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from mem0_cli.config import Mem0Config, save_config
+
+    sync = MagicMock()
+    monkeypatch.setattr("mem0_cli.plugin_sync.sync_api_key", sync)
+    config = Mem0Config()
+    config.platform.api_key = "m0-new-key"
+
+    save_config(config)
+
+    sync.assert_called_once_with("m0-new-key")

@@ -116,7 +116,7 @@ def _get_backend_and_config(
 
     from mem0_cli.backend import get_backend
     from mem0_cli.backend.platform import AuthError
-    from mem0_cli.config import load_config, save_config
+    from mem0_cli.config import load_config, update_cached_metadata
 
     config = load_config()
 
@@ -144,7 +144,7 @@ def _get_backend_and_config(
             if config.platform.user_email != email:
                 config.platform.user_email = email
                 with contextlib.suppress(Exception):
-                    save_config(config)
+                    update_cached_metadata(user_email=email)
     except AuthError:
         print_error(
             err_console,
