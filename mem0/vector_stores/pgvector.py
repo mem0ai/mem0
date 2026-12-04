@@ -195,7 +195,11 @@ class PGVector(VectorStoreBase):
             if sslmode:
                 connection_string = _with_sslmode(connection_string, sslmode)
         else:
-            connection_string = f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
+            from urllib.parse import quote_plus
+
+            encoded_user = quote_plus(str(user)) if user is not None else ""
+            encoded_password = quote_plus(str(password)) if password is not None else ""
+            connection_string = f"postgresql://{encoded_user}:{encoded_password}@{host}:{port}/{dbname}"
             if sslmode:
                 connection_string = _with_sslmode(connection_string, sslmode)
         
