@@ -1102,7 +1102,7 @@ class MemoryClient:
         capture_client_event(
             "client.update_project",
             self,
-            {**kwargs, "sync_type": "sync"},
+            {"keys": list(kwargs.keys()), "sync_type": "sync"},
         )
         return response.json()
 
@@ -1250,7 +1250,11 @@ class MemoryClient:
 
         response = self.client.post("/v1/feedback/", json=data)
         response.raise_for_status()
-        capture_client_event("client.feedback", self, {**data, "sync_type": "sync"})
+        capture_client_event(
+            "client.feedback",
+            self,
+            {"feedback": feedback, "has_feedback_reason": feedback_reason is not None, "sync_type": "sync"},
+        )
         return response.json()
 
     def _prepare_payload(self, messages: List[Dict[str, str]], kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -2172,7 +2176,7 @@ class AsyncMemoryClient:
         capture_client_event(
             "client.update_project",
             self,
-            {**kwargs, "sync_type": "async"},
+            {"keys": list(kwargs.keys()), "sync_type": "async"},
         )
         return response.json()
 
@@ -2309,5 +2313,9 @@ class AsyncMemoryClient:
 
         response = await self.async_client.post("/v1/feedback/", json=data)
         response.raise_for_status()
-        capture_client_event("client.feedback", self, {**data, "sync_type": "async"})
+        capture_client_event(
+            "client.feedback",
+            self,
+            {"feedback": feedback, "has_feedback_reason": feedback_reason is not None, "sync_type": "async"},
+        )
         return response.json()
