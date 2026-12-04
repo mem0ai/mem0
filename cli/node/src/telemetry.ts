@@ -78,6 +78,17 @@ function getDistinctId(): string {
 }
 
 /**
+ * Commands the root preAction hook must not auto-fire telemetry for:
+ * - init fires its own telemetry from runInit with full M1-M6 props.
+ * - whoami is documented as "No network call" (docs/platform/cli.mdx).
+ */
+const NO_AUTO_TELEMETRY_COMMANDS = new Set(["init", "whoami"]);
+
+export function shouldAutoCaptureCommand(fullCommand: string): boolean {
+	return !NO_AUTO_TELEMETRY_COMMANDS.has(fullCommand);
+}
+
+/**
  * Fire a PostHog event (non-blocking, returns void, never throws).
  * Spawns telemetry-sender.cjs as a detached subprocess.
  *

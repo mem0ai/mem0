@@ -20,7 +20,7 @@ import {
 	stdinIsPiped,
 	takeNotice,
 } from "./state.js";
-import { captureEvent } from "./telemetry.js";
+import { captureEvent, shouldAutoCaptureCommand } from "./telemetry.js";
 import { CLI_VERSION } from "./version.js";
 
 const program = new Command();
@@ -185,10 +185,9 @@ program.hook("preAction", (_thisCommand, actionCommand) => {
 		// error envelope (printError) can report which command failed
 		// instead of an empty `"command": ""` field.
 		setCurrentCommand(fullCommand);
-		// init fires its own telemetry from runInit with full M1-M6 props
-		// (mode/agent_caller/signup_source/claimed_agent_mode); skip the
-		// auto-fire here so we don't double-count.
-		if (fullCommand === "init") return;
+		// init fires its own telemetry from runInit (so we don't double-count)
+		// and whoami makes no network calls; see shouldAutoCaptureCommand.
+		if (!shouldAutoCaptureCommand(fullCommand)) return;
 		const isAgent = !!(program.opts().json || program.opts().agent);
 		captureEvent(
 			`cli.${fullCommand}`,
