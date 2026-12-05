@@ -267,7 +267,9 @@ class RerankerFactory:
         if config is None:
             config = config_class(**kwargs)
         elif isinstance(config, dict):
-            config = config_class(**config, **kwargs)
+            # Merge before constructing so kwargs can override dict values
+            # without hitting Python's duplicate-keyword TypeError.
+            config = config_class(**{**config, **kwargs})
         elif not isinstance(config, BaseRerankerConfig):
             raise ValueError(f"Config must be a {config_class.__name__} instance or dict")
 

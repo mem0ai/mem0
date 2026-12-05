@@ -4,7 +4,8 @@ from mem0.configs.llms.anthropic import AnthropicConfig
 from mem0.configs.llms.aws_bedrock import AWSBedrockConfig
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.configs.llms.openai import OpenAIConfig
-from mem0.utils.factory import LlmFactory
+from mem0.configs.rerankers.cohere import CohereRerankerConfig
+from mem0.utils.factory import LlmFactory, RerankerFactory
 
 
 def _capture_config(provider_name, config):
@@ -60,3 +61,33 @@ def test_dict_config_not_mutated_by_kwargs():
         LlmFactory.create("openai", config, api_key="secret")
 
     assert config == {"model": "gpt-4o-mini"}
+
+
+def _capture_reranker_config(provider_name, config, **kwargs):
+    """Build a reranker via the factory and return the config it was constructed with."""
+    captured = {}
+
+    def fake_reranker_class(built_config):
+        captured["config"] = built_config
+        return Mock()
+
+    with patch("mem0.utils.factory.load_class", return_value=fake_reranker_class):
+        RerankerFactory.create(provider_name, config, **kwargs)
+
+    return captured["config"]
+
+
+def test_reranker_kwargs_override_dict_config():
+    built = _capture_reranker_config("cohere", {"top_k": 5}, top_k=2)
+
+    assert isinstance(built, CohereRerankerConfig)
+    assert built.top_k == 2
+
+
+def test_reranker_dict_config_not_mutated_by_kwargs():
+    config = {"top_k": 5}
+
+    with patch("mem0.utils.factory.load_class", return_value=Mock(return_value=Mock())):
+        RerankerFactory.create("cohere", config, top_k=2)
+
+    assert config == {"top_k": 5}
