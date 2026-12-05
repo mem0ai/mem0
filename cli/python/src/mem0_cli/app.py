@@ -144,7 +144,7 @@ def _get_backend_and_config(
             if config.platform.user_email != email:
                 config.platform.user_email = email
                 with contextlib.suppress(Exception):
-                    update_cached_metadata(user_email=email)
+                    update_cached_metadata(user_email=email, api_key=config.platform.api_key)
     except AuthError:
         print_error(
             err_console,

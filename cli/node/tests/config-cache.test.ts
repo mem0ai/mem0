@@ -81,6 +81,30 @@ describe("updateCachedMetadata", () => {
     expect(data.platform.api_key).toBe("m0-disk-key");
   });
 
+  it("skips the email when it was resolved for a non-disk key", async () => {
+    await writeDiskConfig();
+    process.env.MEM0_API_KEY = "m0-env-key";
+
+    const { updateCachedMetadata } = await import("../src/config.js");
+    updateCachedMetadata({ userEmail: "new@example.com", apiKey: "m0-env-key" });
+
+    const platform = readDisk().platform;
+    expect(platform.user_email).toBe("old@example.com");
+    expect(platform.api_key).toBe("m0-disk-key");
+  });
+
+  it("writes the email when it was resolved for the on-disk key", async () => {
+    await writeDiskConfig();
+
+    const { updateCachedMetadata } = await import("../src/config.js");
+    updateCachedMetadata({
+      userEmail: "new@example.com",
+      apiKey: "m0-disk-key",
+    });
+
+    expect(readDisk().platform.user_email).toBe("new@example.com");
+  });
+
   it("loadConfig can skip env overrides", async () => {
     await writeDiskConfig();
     process.env.MEM0_API_KEY = "m0-env-key";

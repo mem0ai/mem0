@@ -206,12 +206,28 @@ export function saveConfig(
 export function updateCachedMetadata({
 	userEmail,
 	anonymousId,
+	apiKey,
 }: {
 	userEmail?: string;
 	anonymousId?: string;
+	/**
+	 * The key `userEmail` was resolved for. If it is not the on-disk key (an env
+	 * var or `--api-key` override), the email belongs to a different account, so
+	 * it is not cached next to the on-disk key.
+	 */
+	apiKey?: string;
 }): void {
 	const config = loadConfig({ applyEnvOverrides: false });
-	if (userEmail !== undefined) config.platform.userEmail = userEmail;
+	let email = userEmail;
+	if (
+		email !== undefined &&
+		apiKey !== undefined &&
+		apiKey !== config.platform.apiKey
+	) {
+		email = undefined;
+	}
+	if (email === undefined && anonymousId === undefined) return;
+	if (email !== undefined) config.platform.userEmail = email;
 	if (anonymousId !== undefined) config.telemetry.anonymousId = anonymousId;
 	saveConfig(config, { syncPlugins: false });
 }

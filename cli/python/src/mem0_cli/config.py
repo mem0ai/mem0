@@ -205,15 +205,26 @@ def save_config(config: Mem0Config, *, sync_plugins: bool = True) -> None:
 
 
 def update_cached_metadata(
-    *, user_email: str | None = None, anonymous_id: str | None = None
+    *,
+    user_email: str | None = None,
+    anonymous_id: str | None = None,
+    api_key: str | None = None,
 ) -> None:
     """Persist cache-only fields (resolved email, telemetry id) and nothing else.
 
     Reads the on-disk config without env overrides and skips the plugin/shell sync,
     so a background cache refresh never writes ``MEM0_API_KEY`` / ``MEM0_BASE_URL``
     (or ``--api-key`` / ``--base-url``) to disk or rewrites Claude/shell configs.
+
+    ``api_key`` is the key ``user_email`` was resolved for. If it is not the
+    on-disk key (an env var or ``--api-key`` override), the email belongs to a
+    different account, so it is not cached next to the on-disk key.
     """
     config = load_config(apply_env_overrides=False)
+    if user_email is not None and api_key is not None and api_key != config.platform.api_key:
+        user_email = None
+    if user_email is None and anonymous_id is None:
+        return
     if user_email is not None:
         config.platform.user_email = user_email
     if anonymous_id is not None:

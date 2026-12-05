@@ -65,7 +65,10 @@ async function getBackendAndConfig(
 			if (config.platform.userEmail !== email) {
 				config.platform.userEmail = email;
 				try {
-					updateCachedMetadata({ userEmail: email });
+					updateCachedMetadata({
+						userEmail: email,
+						apiKey: config.platform.apiKey,
+					});
 				} catch {
 					/* ignore */
 				}

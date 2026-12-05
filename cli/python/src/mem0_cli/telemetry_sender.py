@@ -79,18 +79,25 @@ def _resolve_and_cache_email(ctx: dict, payload: dict) -> None:
         email = data.get("user_email")
         if email:
             payload["distinct_id"] = email
-            _cache_email(ctx.get("config_path"), email)
+            _cache_email(ctx.get("config_path"), email, ctx["mem0_api_key"])
     except Exception:
         pass
 
 
-def _cache_email(config_path: str | None, email: str) -> None:
-    """Write user_email into the config file for future runs."""
+def _cache_email(config_path: str | None, email: str, api_key: str) -> None:
+    """Write user_email into the config file for future runs.
+
+    Skipped when ``api_key`` (the key the email was resolved for) is not the
+    on-disk key, e.g. an env var override, so the file never pairs one
+    account's key with another account's email.
+    """
     if not config_path:
         return
     try:
         with open(config_path) as f:
             cfg = json.load(f)
+        if cfg.get("platform", {}).get("api_key", "") != api_key:
+            return
         cfg.setdefault("platform", {})["user_email"] = email
         with open(config_path, "w") as f:
             json.dump(cfg, f, indent=2)

@@ -245,7 +245,8 @@ def test_email_refresh_does_not_persist_env_credentials(monkeypatch):
 
     assert config.platform.api_key == "m0-env-key"  # still used for this run
     platform = _read_disk_config()["platform"]
-    assert platform["user_email"] == "new@example.com"
+    # The email belongs to the env key's account, not the on-disk key's.
+    assert platform["user_email"] == "old@example.com"
     assert platform["api_key"] == "m0-disk-key"
     assert platform["base_url"] == "https://api.mem0.ai"
     sync.assert_not_called()
@@ -264,6 +265,7 @@ def test_email_refresh_does_not_persist_api_key_flag(monkeypatch):
     _get_backend_and_config(api_key="m0-flag-key", base_url="https://flag.example.com")
 
     platform = _read_disk_config()["platform"]
+    assert platform["user_email"] == "old@example.com"
     assert platform["api_key"] == "m0-disk-key"
     assert platform["base_url"] == "https://api.mem0.ai"
     sync.assert_not_called()
@@ -300,3 +302,45 @@ def test_explicit_save_config_still_syncs_plugins(monkeypatch):
     save_config(config)
 
     sync.assert_called_once_with("m0-new-key")
+
+
+def test_email_refresh_caches_email_for_on_disk_key(monkeypatch):
+    from mem0_cli.app import _get_backend_and_config
+
+    _write_disk_config()
+    _patch_backend(monkeypatch, "new@example.com")
+
+    _get_backend_and_config()
+
+    platform = _read_disk_config()["platform"]
+    assert platform["user_email"] == "new@example.com"
+    assert platform["api_key"] == "m0-disk-key"
+
+
+def test_env_key_email_does_not_change_later_distinct_id(monkeypatch):
+    from mem0_cli.app import _get_backend_and_config
+    from mem0_cli.telemetry import _get_distinct_id
+
+    _write_disk_config(email="alice@example.com")
+    monkeypatch.setenv("MEM0_API_KEY", "m0-key-of-bob")
+    _patch_backend(monkeypatch, "bob@example.com")
+
+    _get_backend_and_config()
+
+    monkeypatch.delenv("MEM0_API_KEY")
+    assert _get_distinct_id() == "alice@example.com"
+
+
+def test_sender_cache_email_skips_non_disk_key(tmp_path):
+    import json
+
+    from mem0_cli.telemetry_sender import _cache_email
+
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"platform": {"api_key": "m0-disk-key", "user_email": "old@x.com"}}))
+
+    _cache_email(str(path), "new@x.com", "m0-env-key")
+    assert json.loads(path.read_text())["platform"]["user_email"] == "old@x.com"
+
+    _cache_email(str(path), "new@x.com", "m0-disk-key")
+    assert json.loads(path.read_text())["platform"]["user_email"] == "new@x.com"
