@@ -330,6 +330,17 @@ def test_list_uninitialized_index_returns_nested_list(faiss_instance):
     assert results[0] == []
 
 
+def test_list_top_k_zero_and_none(faiss_instance):
+    faiss_instance.docstore = {
+        "id1": {"name": "vector1"},
+        "id2": {"name": "vector2"},
+    }
+
+    assert faiss_instance.list(top_k=0) == [[]]
+    assert len(faiss_instance.list(top_k=1)[0]) == 1
+    assert [r.id for r in faiss_instance.list(top_k=None)[0]] == ["id1", "id2"]
+
+
 def test_col_info(faiss_instance, mock_faiss_index):
     # Mock index attributes
     mock_faiss_index.ntotal = 5
