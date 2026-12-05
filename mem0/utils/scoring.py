@@ -108,7 +108,7 @@ def score_and_rank(
             continue
 
         semantic_score = result.get("score") or 0.0
-        if semantic_score < threshold:
+        if not math.isfinite(semantic_score) or semantic_score < threshold:
             continue
 
         mem_id_str = str(mem_id)
