@@ -52,7 +52,9 @@ class GCPAuthenticator:
             project_id = service_account_json.get("project_id")
 
         # Method 2: Service account file path
-        elif credentials_path and os.path.isfile(credentials_path):
+        elif credentials_path:
+            if not os.path.isfile(credentials_path):
+                raise ValueError(f"credentials_path does not exist or is not a file: {credentials_path}")
             credentials = service_account.Credentials.from_service_account_file(
                 credentials_path, scopes=scopes
             )
