@@ -53,8 +53,10 @@ class GCPAuthenticator:
 
         # Method 2: Service account file path
         elif credentials_path:
+            if not os.path.exists(credentials_path):
+                raise FileNotFoundError(f"credentials_path does not exist: {credentials_path}")
             if not os.path.isfile(credentials_path):
-                raise ValueError(f"credentials_path does not exist or is not a file: {credentials_path}")
+                raise ValueError(f"credentials_path is not a regular file: {credentials_path}")
             credentials = service_account.Credentials.from_service_account_file(
                 credentials_path, scopes=scopes
             )
