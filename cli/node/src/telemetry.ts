@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CONFIG_FILE, loadConfig, saveConfig } from "./config.js";
+import { CONFIG_FILE, loadConfig, updateCachedMetadata } from "./config.js";
 import { CLI_VERSION } from "./version.js";
 
 const POSTHOG_API_KEY = "phc_hgJkUVJFYtmaJqrvf6CYN67TIQ8yhXAkWzUn9AMU4yX";
@@ -43,9 +43,8 @@ function getOrCreateAnonymousId(): string {
 	}
 
 	const newId = `cli-anon-${randomUUID().replace(/-/g, "")}`;
-	config.telemetry.anonymousId = newId;
 	try {
-		saveConfig(config);
+		updateCachedMetadata({ anonymousId: newId });
 	} catch {
 		/* ignore persistence failure — still return the generated ID */
 	}
@@ -75,6 +74,17 @@ function getDistinctId(): string {
 	} catch {
 		return `cli-anon-${randomUUID().replace(/-/g, "")}`;
 	}
+}
+
+/**
+ * Commands the root preAction hook must not auto-fire telemetry for:
+ * - init fires its own telemetry from runInit with full M1-M6 props.
+ * - whoami is documented as "No network call" (docs/platform/cli.mdx).
+ */
+const NO_AUTO_TELEMETRY_COMMANDS = new Set(["init", "whoami"]);
+
+export function shouldAutoCaptureCommand(fullCommand: string): boolean {
+	return !NO_AUTO_TELEMETRY_COMMANDS.has(fullCommand);
 }
 
 /**
@@ -109,7 +119,7 @@ export function captureEvent(
 			anonIdToAlias = config.telemetry.anonymousId;
 			config.telemetry.anonymousId = "";
 			try {
-				saveConfig(config);
+				updateCachedMetadata({ anonymousId: "" });
 			} catch {
 				/* ignore — alias may double-fire next run, harmless */
 			}

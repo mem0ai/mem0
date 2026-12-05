@@ -38,7 +38,7 @@ icon: "bolt"
     | Retrieve memory | `await memory.get(memory_id=...)` | Raises `ValueError` if ID is invalid. |
     | Update memory | `await memory.update(memory_id=..., text=...)` | Accepts partial updates. |
     | Delete memory | `await memory.delete(memory_id=...)` | Returns confirmation payload. |
-    | Delete in bulk | `await memory.delete_all(...)` | Requires at least one scope filter. |
+    | Delete in bulk | `await memory.delete_all(...)` | Requires at least one scope filter. Raises `VectorStoreError` if any memory fails to delete. |
     | History | `await memory.history(memory_id=...)` | Fetches change log for auditing. |
   </Accordion>
 </AccordionGroup>
@@ -202,6 +202,10 @@ await memory.delete_all(user_id="alice")
 <Note>
   `delete_all` requires at least one of `user_id`, `agent_id`, or `run_id`. Provide all three to narrow deletion to a single session.
 </Note>
+
+<Warning>
+  If some memories fail to delete, `delete_all` still deletes the rest and then raises `VectorStoreError`. Its `details` hold `deleted_count`, `failed_count`, and `errors`. Call `delete_all` again with the same filters to retry the memories that are left.
+</Warning>
 
 ### Scoped organization
 

@@ -1794,7 +1794,10 @@ export class Memory {
     await this._captureEvent("reset");
     await this.db.reset();
 
-    // Check provider before attempting deleteCol
+    // Check provider before attempting deleteCol. A failure is re-thrown once the
+    // instance has been re-initialized below, so callers don't get a silent success
+    // while the old vectors are still there (matches the Python SDK's reset()).
+    let deleteColError: unknown;
     if (this.config.vectorStore.provider !== "langchain") {
       try {
         await this.vectorStore.deleteCol();
@@ -1803,7 +1806,7 @@ export class Memory {
           `Failed to delete collection for provider '${this.config.vectorStore.provider}':`,
           e,
         );
-        // Decide if you want to re-throw or just log
+        deleteColError = e;
       }
     } else {
       console.warn(
@@ -1838,6 +1841,9 @@ export class Memory {
       console.error(this._initError);
     });
     await this._initPromise;
+    if (deleteColError !== undefined) {
+      throw deleteColError;
+    }
     await this._displayFirstRunNotice("reset");
   }
 
