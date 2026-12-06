@@ -4,7 +4,7 @@ from mem0.utils.gcp_auth import GCPAuthenticator
 
 
 class TestCredentialsPath:
-    def test_missing_credentials_path_raises_value_error(self, tmp_path):
+    def test_missing_credentials_path_raises_file_not_found_error(self, tmp_path):
         missing_path = tmp_path / "does-not-exist.json"
 
         with pytest.raises(FileNotFoundError, match="does not exist"):
