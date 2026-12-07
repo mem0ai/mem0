@@ -60,3 +60,24 @@ def test_dict_config_not_mutated_by_kwargs():
         LlmFactory.create("openai", config, api_key="secret")
 
     assert config == {"model": "gpt-4o-mini"}
+
+
+def test_provider_specific_llm_config_is_preserved():
+    # A provider-specific config already carries fields the base class does not
+    # (openai_base_url, store, response_callback); the factory must not rebuild
+    # it from common fields and silently drop them.
+    callback = Mock()
+    config = OpenAIConfig(
+        openai_base_url="http://localhost:8000/v1",
+        response_callback=callback,
+        store=False,
+    )
+
+    built = _capture_config("openai", config)
+
+    assert isinstance(built, OpenAIConfig)
+    assert built.openai_base_url == "http://localhost:8000/v1"
+    assert built.store is False
+    assert built.response_callback is callback
+
+
