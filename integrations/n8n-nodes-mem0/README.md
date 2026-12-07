@@ -4,8 +4,6 @@ This is an n8n community node that lets you use [Mem0](https://mem0.ai) — the 
 
 Mem0 gives your agents long-term memory: add memories from conversations, then search and recall them across sessions.
 
-[n8n](https://n8n.io) is a [fair-code licensed](https://docs.n8n.io/reference/license/) workflow automation platform.
-
 [Installation](#installation) · [Operations](#operations) · [Credentials](#credentials) · [Usage](#usage) · [Resources](#resources)
 
 ## Installation

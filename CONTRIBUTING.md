@@ -90,10 +90,9 @@ Signs your pull request will be closed:
 - Sweeping unrelated reformatting bundled with a small fix.
 - You cannot answer a direct question about your own diff.
 
-### 3. Sign the Contributor License Agreement (CLA)
+### 3. Sign the CLA
 
-**We cannot accept or merge any pull request until you have signed our Contributor
-License Agreement (CLA).**
+**We cannot accept or merge any pull request until you have signed our CLA.**
 
 When you open your first PR, the CLA bot will automatically comment with a link to
 sign. Signing takes less than a minute and only needs to be done once. Pull
