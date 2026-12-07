@@ -3,7 +3,6 @@
   "version": "0.3.2",
   "type": "module",
   "description": "Mem0 memory extension for Pi Agent persistent, scoped, semantic memory across sessions and projects",
-  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/mem0ai/mem0",
@@ -33,8 +32,7 @@
   "files": [
     "dist",
     "skills",
-    "README.md",
-    "LICENSE"
+    "README.md"
   ],
   "pi": {
     "extensions": [

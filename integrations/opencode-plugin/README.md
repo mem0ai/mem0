@@ -108,7 +108,3 @@ If the `mem0` tools respond, you're all set.
 | No tools appearing | Restart OpenCode after installing |
 | 401 Unauthorized | Check that `MEM0_API_KEY` is set to a valid key without printing it |
 | Plugin not loading | Run `opencode plugin @mem0/opencode-plugin` again |
-
-## License
-
-Apache-2.0

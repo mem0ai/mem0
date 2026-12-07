@@ -65,7 +65,3 @@ This node sends no third-party telemetry. Its API requests are tagged with `sour
 
 - [Mem0 documentation](https://docs.mem0.ai)
 - [n8n community nodes documentation](https://docs.n8n.io/integrations/community-nodes/)
-
-## License
-
-[Apache-2.0](./LICENSE)

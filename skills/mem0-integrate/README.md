@@ -83,7 +83,3 @@ The two skills are loosely coupled — they share the same workspace and branch 
 - [Mem0 Documentation](https://docs.mem0.ai)
 - [Mem0 GitHub](https://github.com/mem0ai/mem0)
 - [Platform vs OSS comparison](https://docs.mem0.ai/platform/platform-vs-oss)
-
-## License
-
-Apache-2.0

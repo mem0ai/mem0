@@ -15,7 +15,6 @@ description: >
   This skill ONLY catches compile and runtime bugs by design. Logical
   integration errors — wrong data stored, wrong time retrieved, wrong
   user scoping — are on the human reviewer.
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "0.1.1"

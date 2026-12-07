@@ -10,7 +10,6 @@ description: >-
   TypeScript (`mem0ai/oss` to `mem0ai`). Produces a reviewable plan, then executes it after
   approval. Touches only the mem0 integration. DO NOT TRIGGER when: adding mem0 to a project that
   has none (use `mem0-integrate`) or answering SDK usage questions (use `mem0`).
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "0.2.0"

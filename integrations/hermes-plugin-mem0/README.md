@@ -125,7 +125,3 @@ isort --check-only --profile black integrations/hermes-plugin-mem0
 
 Validate changes in an isolated Hermes profile using live CLI and Desktop sessions. Check memory
 add/search/update/delete, automatic capture and recall, overlapping Desktop sessions, and persistence after restart.
-
-## License
-
-[Apache-2.0](LICENSE) for Mem0 contributions. Includes code from [Nous Research's standalone Mem0 provider](https://github.com/NousResearch/hermes-plugin-mem0/tree/3fc36950b2b7c19cdd81c6de99f10d2cbed850af) under MIT; its original license and copyright notice are preserved in the third-party section of [LICENSE](LICENSE).

@@ -192,10 +192,6 @@ The system is designed to be extensible. You can implement your own:
 - Vector stores by implementing the `VectorStore` interface
 - Language models by implementing the `LLM` interface
 
-## License
-
-MIT
-
 ## Contributing
 
 1. Fork the repository
