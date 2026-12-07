@@ -76,6 +76,7 @@ def test_concurrent_full_updates_keep_vector_and_payload_together(store_and_row)
 @pytest.mark.parametrize(
     ("vector", "payload", "expected_vector", "expected_payload"),
     [
+        ([1.0, 0.0], {"text": "updated"}, [1.0, 0.0], {"text": "updated"}),
         ([1.0, 0.0], None, [1.0, 0.0], {"text": "original"}),
         (None, {"text": "updated"}, [0.0, 0.0], {"text": "updated"}),
         (None, {}, [0.0, 0.0], {}),
@@ -84,33 +85,41 @@ def test_concurrent_full_updates_keep_vector_and_payload_together(store_and_row)
         (None, None, [0.0, 0.0], {"text": "original"}),
     ],
 )
-def test_partial_and_empty_updates_preserve_unspecified_fields(
-    store_and_row, vector, payload, expected_vector, expected_payload
-):
+def test_update_preserves_optional_argument_behavior(store_and_row, vector, payload, expected_vector, expected_payload):
     store, row, _ = store_and_row
+
     store.update("memory-id", vector=vector, payload=payload)
 
     assert row["vector"] == expected_vector
     assert json.loads(row["payload"]) == expected_payload
     if vector is None and payload is None:
-        store.session.execute.assert_not_called()
         store.session.prepare.assert_not_called()
+        store.session.execute.assert_not_called()
 
 
-def test_full_update_serialization_failure_does_not_change_vector(store_and_row):
+@pytest.mark.parametrize("vector", [None, [1.0, 0.0]])
+def test_unserializable_payload_does_not_write(store_and_row, vector):
     store, row, _ = store_and_row
+    original = row.copy()
 
     with pytest.raises(TypeError):
-        store.update("memory-id", vector=[1.0, 0.0], payload={"unsupported": object()})
+        store.update("memory-id", vector=vector, payload={"unsupported": object()})
 
-    assert row["vector"] == [0.0, 0.0]
-    assert json.loads(row["payload"]) == {"text": "original"}
+    assert row == original
     store.session.execute.assert_not_called()
 
 
-def test_update_propagates_driver_failure(store_and_row):
-    store, _, _ = store_and_row
-    store.session.execute.side_effect = RuntimeError("driver rejected update")
+@pytest.mark.parametrize("operation", ["prepare", "execute"])
+def test_update_propagates_driver_errors(store_and_row, operation):
+    store, row, _ = store_and_row
+    original = row.copy()
+    error = RuntimeError("Cassandra write failed")
+    getattr(store.session, operation).side_effect = error
 
-    with pytest.raises(RuntimeError, match="driver rejected update"):
+    with pytest.raises(RuntimeError) as raised:
         store.update("memory-id", vector=[1.0, 0.0], payload={"text": "updated"})
+
+    assert raised.value is error
+    assert row == original
+    if operation == "prepare":
+        store.session.execute.assert_not_called()

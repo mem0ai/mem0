@@ -322,32 +322,25 @@ class CassandraDB(VectorStoreBase):
             payload (Dict, optional): Updated payload
         """
         try:
-            if vector is not None and payload is not None:
-                # Keep the vector and payload in the same partition mutation.
-                query = f"""
-                    UPDATE {self.keyspace}.{self.collection_name}
-                    SET vector = ?, payload = ?
-                    WHERE id = ?
-                """
-                prepared = self.session.prepare(query)
-                self.session.execute(prepared, (vector, json.dumps(payload), vector_id))
-            elif vector is not None:
-                query = f"""
-                    UPDATE {self.keyspace}.{self.collection_name}
-                    SET vector = ?
-                    WHERE id = ?
-                """
-                prepared = self.session.prepare(query)
-                self.session.execute(prepared, (vector, vector_id))
+            assignments = []
+            parameters = []
+            if vector is not None:
+                assignments.append("vector = ?")
+                parameters.append(vector)
 
-            elif payload is not None:
+            if payload is not None:
+                assignments.append("payload = ?")
+                parameters.append(json.dumps(payload))
+
+            if assignments:
+                # Keep the vector and payload in one partition mutation.
                 query = f"""
                     UPDATE {self.keyspace}.{self.collection_name}
-                    SET payload = ?
+                    SET {", ".join(assignments)}
                     WHERE id = ?
                 """
                 prepared = self.session.prepare(query)
-                self.session.execute(prepared, (json.dumps(payload), vector_id))
+                self.session.execute(prepared, tuple(parameters) + (vector_id,))
 
             logger.info(f"Updated vector with id: {vector_id}")
         except Exception as e:
