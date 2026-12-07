@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -124,6 +125,46 @@ def test_search_without_filters(valkey_db, mock_valkey_client):
     assert results[0].payload["hash"] == "test_hash"
     assert results[0].payload["data"] == "test_data"
     assert "created_at" in results[0].payload
+
+
+@pytest.mark.parametrize(
+    ("metric", "distance", "expected_score"),
+    [(b"L2", "4.0", 0.2), (b"COSINE", "0.25", 0.75), ("L2", "4.0", 0.2)],
+)
+def test_search_uses_existing_index_metric(mock_valkey_client, metric, distance, expected_score):
+    search_index = mock_valkey_client.ft.return_value
+    if isinstance(metric, str):
+        vector_field = [
+            "attribute",
+            "embedding",
+            "type",
+            "VECTOR",
+            "index",
+            ["dimensions", 2, "distance_metric", metric],
+        ]
+    else:
+        vector_field = [
+            b"attribute",
+            b"embedding",
+            b"type",
+            b"VECTOR",
+            b"index",
+            [b"dimensions", 2, b"distance_metric", metric],
+        ]
+    search_index.info.return_value = {
+        "attributes": [
+            [b"attribute", b"user_id", b"type", b"TAG"],
+            vector_field,
+        ],
+    }
+    search_index.search.return_value.docs = [
+        SimpleNamespace(memory_id="id1", hash="h1", memory="a memory", created_at="0", vector_score=distance)
+    ]
+    db = ValkeyDB("valkey://localhost:6379", "test_collection", 2)
+
+    results = db.search(query="test", vectors=[1.0, 0.0], top_k=1)
+
+    assert results[0].score == pytest.approx(expected_score)
 
 
 def test_insert(valkey_db, mock_valkey_client):
@@ -442,6 +483,7 @@ def test_create_col(valkey_db, mock_valkey_client):
     # Check that the distance metric was set correctly
     distance_metric_index = args.index("DISTANCE_METRIC")
     assert args[distance_metric_index + 1] == "IP"
+    assert valkey_db.distance_metric_type == "IP"
 
     # Check that the vector size was set correctly
     dim_index = args.index("DIM")
@@ -535,6 +577,20 @@ def test_drop_index_error_handling(valkey_db, mock_valkey_client):
     mock_valkey_client.execute_command.side_effect = None  # Reset to success
     result = valkey_db._drop_index("test_collection")
     assert result is True
+
+
+def test_reset_restores_cosine_scoring(valkey_db, mock_valkey_client):
+    valkey_db.create_col(distance="L2")
+    search_index = mock_valkey_client.ft.return_value
+    search_index.info.side_effect = ResponseError("Index not found")
+    search_index.search.return_value.docs = [
+        SimpleNamespace(memory_id="id1", hash="h1", memory="a memory", created_at="0", vector_score="0.25")
+    ]
+
+    valkey_db.reset()
+    results = valkey_db.search(query="test", vectors=[0.0] * 1536, top_k=1)
+
+    assert results[0].score == pytest.approx(0.75)
 
 
 def test_reset(valkey_db, mock_valkey_client):

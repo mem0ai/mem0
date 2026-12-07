@@ -95,6 +95,7 @@ class ValkeyDB(VectorStoreBase):
         self.hnsw_ef_construction = hnsw_ef_construction
         self.hnsw_ef_runtime = hnsw_ef_runtime
         self.cluster_mode = cluster_mode
+        self.distance_metric_type = "COSINE"
 
         # Validate index type
         if self.index_type not in ["hnsw", "flat"]:
@@ -225,7 +226,18 @@ class ValkeyDB(VectorStoreBase):
 
         # Check if the index already exists
         try:
-            self.client.ft(self.collection_name).info()
+            info = self.client.ft(self.collection_name).info()
+            # FT.INFO returns each attribute and its index settings as alternating keys and values.
+            for entry in info["attributes"]:
+                field = dict(zip(entry[::2], entry[1::2]))
+                if field.get(b"attribute", field.get("attribute")) in (b"embedding", "embedding"):
+                    index = field.get(b"index", field.get("index"))
+                    settings = dict(zip(index[::2], index[1::2]))
+                    metric = (
+                        settings[b"distance_metric"] if b"distance_metric" in settings else settings["distance_metric"]
+                    )
+                    self.distance_metric_type = metric.decode() if isinstance(metric, bytes) else metric
+                    break
             return
         except ResponseError as e:
             if "not found" not in str(e).lower():
@@ -242,6 +254,7 @@ class ValkeyDB(VectorStoreBase):
 
         try:
             self.client.execute_command(*cmd)
+            self.distance_metric_type = "COSINE"
             logger.info(f"Successfully created {self.index_type.upper()} index {self.collection_name}")
         except Exception as e:
             logger.exception(f"Error creating index {self.collection_name}: {e}")
@@ -278,6 +291,7 @@ class ValkeyDB(VectorStoreBase):
 
         try:
             self.client.execute_command(*cmd)
+            self.distance_metric_type = distance_metric.upper()
             logger.info(f"Successfully created {self.index_type.upper()} index {collection_name}")
 
             # Update instance attributes if creating a new collection
@@ -402,7 +416,12 @@ class ValkeyDB(VectorStoreBase):
         memory_results = []
         for doc in results.docs:
             raw_distance = float(doc.vector_score) if hasattr(doc, "vector_score") else None
-            score = max(0.0, 1.0 - raw_distance) if raw_distance is not None else None
+            if raw_distance is None:
+                score = None
+            elif self.distance_metric_type == "L2":
+                score = 1.0 / (1.0 + raw_distance)
+            else:
+                score = max(0.0, 1.0 - raw_distance)
 
             # Create the payload
             payload = {
