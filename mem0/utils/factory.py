@@ -268,7 +268,19 @@ class RerankerFactory:
             config = config_class(**kwargs)
         elif isinstance(config, dict):
             config = config_class(**config, **kwargs)
-        elif not isinstance(config, BaseRerankerConfig):
+        elif isinstance(config, BaseRerankerConfig):
+            if not isinstance(config, config_class):
+                # Rebuild with the provider-specific config class so its defaults
+                # apply to unset fields instead of copying None over them.
+                config = config_class(
+                    **{
+                        name: getattr(config, name)
+                        for name in BaseRerankerConfig.model_fields
+                        if name in config.model_fields_set
+                    },
+                    **kwargs,
+                )
+        else:
             raise ValueError(f"Config must be a {config_class.__name__} instance or dict")
 
         # Import and create the reranker class
