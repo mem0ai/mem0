@@ -322,7 +322,16 @@ class CassandraDB(VectorStoreBase):
             payload (Dict, optional): Updated payload
         """
         try:
-            if vector is not None:
+            if vector is not None and payload is not None:
+                # Keep the vector and payload in the same partition mutation.
+                query = f"""
+                    UPDATE {self.keyspace}.{self.collection_name}
+                    SET vector = ?, payload = ?
+                    WHERE id = ?
+                """
+                prepared = self.session.prepare(query)
+                self.session.execute(prepared, (vector, json.dumps(payload), vector_id))
+            elif vector is not None:
                 query = f"""
                     UPDATE {self.keyspace}.{self.collection_name}
                     SET vector = ?
@@ -331,7 +340,7 @@ class CassandraDB(VectorStoreBase):
                 prepared = self.session.prepare(query)
                 self.session.execute(prepared, (vector, vector_id))
 
-            if payload is not None:
+            elif payload is not None:
                 query = f"""
                     UPDATE {self.keyspace}.{self.collection_name}
                     SET payload = ?
@@ -500,4 +509,3 @@ class CassandraDB(VectorStoreBase):
                 logger.info("Cassandra cluster connection closed")
         except Exception:
             pass
-
