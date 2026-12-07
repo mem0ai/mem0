@@ -168,6 +168,19 @@ class TestScoreAndRank:
             assert [r["id"] for r in scored] == ["valid"]
             assert math.isfinite(scored[0]["score"])
 
+    @pytest.mark.parametrize("bad_boost", [float("nan"), float("inf"), float("-inf")])
+    def test_score_and_rank_handles_non_finite_bm25_and_entity_boosts(self, bad_boost):
+        low = {"id": "low", "score": 0.6, "payload": {"data": "low"}}
+        valid = {"id": "valid", "score": 0.9, "payload": {"data": "valid"}}
+
+        scored_entity = score_and_rank([low, valid], {}, {"low": bad_boost}, threshold=0.5, top_k=1)
+        assert [r["id"] for r in scored_entity] == ["valid"]
+        assert math.isfinite(scored_entity[0]["score"])
+
+        scored_bm25 = score_and_rank([low, valid], {"low": bad_boost}, {}, threshold=0.5, top_k=1)
+        assert [r["id"] for r in scored_bm25] == ["valid"]
+        assert math.isfinite(scored_bm25[0]["score"])
+
 
 class TestEntityBoostWeight:
     def test_weight_value(self):
