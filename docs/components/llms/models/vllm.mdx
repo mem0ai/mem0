@@ -16,12 +16,11 @@ description: "Configure vLLM as an LLM provider in Mem0 for high-performance loc
 2. **Start vLLM server**:
 
    ```bash
-   # For testing with a small model
-   vllm serve microsoft/DialoGPT-medium --port 8000
-
-   # For production with a larger model (requires GPU)
-   vllm serve Qwen/Qwen2.5-32B-Instruct --port 8000
+   vllm serve Qwen/Qwen2.5-0.5B-Instruct --port 8000
    ```
+
+   The examples below use this instruction-tuned model. If you serve a different
+   chat model, set `llm.config.model` to its ID as reported by `GET /v1/models`.
 
 ## Usage
 
@@ -36,7 +35,7 @@ config = {
     "llm": {
         "provider": "vllm",
         "config": {
-            "model": "Qwen/Qwen2.5-32B-Instruct",
+            "model": "Qwen/Qwen2.5-0.5B-Instruct",
             "vllm_base_url": "http://localhost:8000/v1",
             "temperature": 0.1,
             "max_tokens": 2000,
@@ -61,7 +60,7 @@ const config = {
   llm: {
     provider: "vllm",
     config: {
-      model: "Qwen/Qwen2.5-32B-Instruct",
+      model: "Qwen/Qwen2.5-0.5B-Instruct",
       baseURL: "http://localhost:8000/v1",
       apiKey: process.env.VLLM_API_KEY || "vllm-api-key",
       temperature: 0.1,
@@ -130,18 +129,20 @@ export OPENAI_API_KEY="your-openai-api-key"  # for embeddings
    curl http://localhost:8000/health
    ```
 
-2. **404 errors**: Ensure correct base URL format
+2. **404 errors**: Include the `/v1` suffix in the base URL. Set `vllm_base_url`
+   in Python or `baseURL` in TypeScript to `http://localhost:8000/v1`.
 
-   ```python
-   "vllm_base_url": "http://localhost:8000/v1"  # Note the /v1
+3. **Model not found**: List the IDs your server exposes and copy the matching
+   `id` into `llm.config.model`:
+
+   ```bash
+   curl http://localhost:8000/v1/models
    ```
-
-3. **Model not found**: Check model name matches server
 
 4. **Out of memory**: Try smaller models or reduce `max_model_len`
 
    ```bash
-   vllm serve Qwen/Qwen2.5-32B-Instruct --max-model-len 4096
+   vllm serve Qwen/Qwen2.5-0.5B-Instruct --port 8000 --max-model-len 4096
    ```
 
 ## Config
