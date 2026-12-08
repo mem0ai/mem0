@@ -108,15 +108,21 @@ def score_and_rank(
             continue
 
         semantic_score = result.get("score") or 0.0
-        if semantic_score < threshold:
+        if not math.isfinite(semantic_score) or semantic_score < threshold:
             continue
 
         mem_id_str = str(mem_id)
         bm25_score = bm25_scores.get(mem_id_str, 0.0)
+        if not math.isfinite(bm25_score):
+            bm25_score = 0.0
         entity_boost = entity_boosts.get(mem_id_str, 0.0)
+        if not math.isfinite(entity_boost):
+            entity_boost = 0.0
 
         raw_combined = semantic_score + bm25_score + entity_boost
         combined = min(raw_combined / max_possible, 1.0)
+        if not math.isfinite(combined):
+            continue
 
         scored_result = {
             "id": mem_id_str,

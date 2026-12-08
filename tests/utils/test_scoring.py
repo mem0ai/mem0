@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from mem0.utils.scoring import (
@@ -154,6 +156,30 @@ class TestScoreAndRank:
         results = [{"id": "a", "score": 0.8, "payload": {"data": "mem a"}}]
         scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
         assert "score_details" not in scored[0]
+
+    @pytest.mark.parametrize("bad_score", [float("nan"), float("inf"), float("-inf")])
+    def test_score_and_rank_excludes_non_finite_semantic_scores(self, bad_score):
+        bad = {"id": "invalid", "score": bad_score, "payload": {"data": "invalid"}}
+        good = {"id": "valid", "score": 0.9, "payload": {"data": "valid"}}
+        low = {"id": "low", "score": 0.2, "payload": {"data": "below"}}
+
+        for candidates in ([bad, good, low], [good, bad, low]):
+            scored = score_and_rank(candidates, {}, {}, threshold=0.5, top_k=1)
+            assert [r["id"] for r in scored] == ["valid"]
+            assert math.isfinite(scored[0]["score"])
+
+    @pytest.mark.parametrize("bad_boost", [float("nan"), float("inf"), float("-inf")])
+    def test_score_and_rank_handles_non_finite_bm25_and_entity_boosts(self, bad_boost):
+        low = {"id": "low", "score": 0.6, "payload": {"data": "low"}}
+        valid = {"id": "valid", "score": 0.9, "payload": {"data": "valid"}}
+
+        scored_entity = score_and_rank([low, valid], {}, {"low": bad_boost}, threshold=0.5, top_k=1)
+        assert [r["id"] for r in scored_entity] == ["valid"]
+        assert math.isfinite(scored_entity[0]["score"])
+
+        scored_bm25 = score_and_rank([low, valid], {"low": bad_boost}, {}, threshold=0.5, top_k=1)
+        assert [r["id"] for r in scored_bm25] == ["valid"]
+        assert math.isfinite(scored_bm25[0]["score"])
 
 
 class TestEntityBoostWeight:
