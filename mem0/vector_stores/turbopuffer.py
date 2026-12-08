@@ -52,6 +52,9 @@ class TurbopufferDB(VectorStoreBase):
                 "Turbopuffer API key must be provided either as a parameter or via TURBOPUFFER_API_KEY environment variable"
             )
 
+        if batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+
         params = extra_params or {}
         params["region"] = region
 
