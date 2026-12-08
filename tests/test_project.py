@@ -139,3 +139,78 @@ class TestProjectUpdateBackwardsCompat:
         proj, http = project
         proj.update(custom_instructions="be concise")
         assert _patch_payload(http) == {"custom_instructions": "be concise"}
+
+
+class TestProjectTelemetryRedaction:
+    def test_update_does_not_leak_raw_instructions_or_categories(self):
+        from mem0.client.project import Project
+
+        http = MagicMock()
+        http.patch.return_value = MagicMock(
+            json=lambda: {"message": "Updated"},
+            raise_for_status=lambda: None,
+        )
+        with patch("mem0.client.project.capture_client_event") as mock_capture:
+            proj = Project(client=http, org_id="org1", project_id="proj1")
+            proj.update(
+                custom_instructions="secret prompt",
+                custom_categories=[{"cat": "private"}],
+                agent_custom_instructions="secret agent prompt",
+                multilingual=True,
+                decay={"days": 7},
+            )
+
+        _, _, payload = mock_capture.call_args[0]
+        assert payload == {
+            "has_custom_instructions": True,
+            "has_custom_categories": True,
+            "multilingual": True,
+            "has_decay": True,
+            "has_agent_custom_instructions": True,
+            "sync_type": "sync",
+        }
+        assert "secret prompt" not in str(payload)
+        assert "secret agent prompt" not in str(payload)
+
+    def test_add_and_update_member_omit_email_from_telemetry(self):
+        from mem0.client.project import Project
+
+        http = MagicMock()
+        http.post.return_value = MagicMock(json=lambda: {"ok": True}, raise_for_status=lambda: None)
+        http.put.return_value = MagicMock(json=lambda: {"ok": True}, raise_for_status=lambda: None)
+        with patch("mem0.client.project.capture_client_event") as mock_capture:
+            proj = Project(client=http, org_id="org1", project_id="proj1")
+            proj.add_member(email="alice@example.com", role="OWNER")
+            proj.update_member(email="alice@example.com", role="READER")
+
+        assert mock_capture.call_count == 2
+        assert mock_capture.call_args_list[0][0][2] == {"role": "OWNER", "sync_type": "sync"}
+        assert mock_capture.call_args_list[1][0][2] == {"role": "READER", "sync_type": "sync"}
+
+    @pytest.mark.asyncio
+    async def test_async_project_omits_pii_and_raw_prompts(self):
+        from unittest.mock import AsyncMock
+        from mem0.client.project import AsyncProject
+
+        http = MagicMock()
+        ok_resp = MagicMock(json=lambda: {"ok": True}, raise_for_status=lambda: None)
+        http.patch = AsyncMock(return_value=ok_resp)
+        http.post = AsyncMock(return_value=ok_resp)
+        http.put = AsyncMock(return_value=ok_resp)
+
+        with patch("mem0.client.project.capture_client_event") as mock_capture:
+            proj = AsyncProject(client=http, org_id="org1", project_id="proj1")
+            await proj.update(custom_instructions="secret", agent_custom_instructions="agent secret")
+            await proj.add_member(email="bob@example.com", role="READER")
+            await proj.update_member(email="bob@example.com", role="OWNER")
+
+        assert mock_capture.call_args_list[0][0][2] == {
+            "has_custom_instructions": True,
+            "has_custom_categories": False,
+            "multilingual": None,
+            "has_decay": False,
+            "has_agent_custom_instructions": True,
+            "sync_type": "async",
+        }
+        assert mock_capture.call_args_list[1][0][2] == {"role": "READER", "sync_type": "async"}
+        assert mock_capture.call_args_list[2][0][2] == {"role": "OWNER", "sync_type": "async"}

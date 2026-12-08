@@ -4,11 +4,14 @@ import os
 import time
 from typing import Any, Dict, List, Optional
 
-import telemetry
-from auth import ADMIN_API_KEY, AUTH_DISABLED, JWT_SECRET, require_admin, verify_auth
-from db import SessionLocal
 from dotenv import load_dotenv
-from errors import (
+
+load_dotenv()
+
+import telemetry  # noqa: E402
+from auth import ADMIN_API_KEY, AUTH_DISABLED, JWT_SECRET, require_admin, verify_auth  # noqa: E402
+from db import SessionLocal  # noqa: E402
+from errors import (  # noqa: E402
     UpstreamError,
     install_request_id_logging,
     new_request_id,
@@ -39,8 +42,6 @@ from slowapi.errors import RateLimitExceeded
 from sqlalchemy import func, select
 
 from mem0.exceptions import ValidationError as Mem0ValidationError
-
-load_dotenv()
 
 install_request_id_logging()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - [%(request_id)s] %(message)s")
