@@ -1,6 +1,8 @@
 import logging
 import re
+import threading
 from typing import Dict, Optional
+from weakref import WeakValueDictionary
 
 from pydantic import BaseModel
 
@@ -53,6 +55,8 @@ class MilvusDB(VectorStoreBase):
         self.collection_name = collection_name
         self.embedding_model_dims = embedding_model_dims
         self.metric_type = metric_type
+        self._update_locks = WeakValueDictionary()
+        self._update_locks_guard = threading.Lock()
         self.client = MilvusClient(uri=url, token=token, db_name=db_name)
         # Whether this collection has the `text` + `sparse` fields for v3 BM25.
         # Pre-v3 collections lack them; writing a top-level `text` field is rejected.
@@ -287,6 +291,17 @@ class MilvusDB(VectorStoreBase):
             vector (List[float], optional): Updated vector.
             payload (Dict, optional): Updated payload.
         """
+        # Milvus 2.5 upsert replaces the whole row. Serialize read/modify/write
+        # for this ID on this instance, including updates supplying both fields.
+        with self._update_locks_guard:
+            lock = self._update_locks.get(vector_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._update_locks[vector_id] = lock
+        with lock:
+            return self._update_locked(vector_id, vector, payload)
+
+    def _update_locked(self, vector_id, vector, payload):
         if vector is None or payload is None:
             existing = self.client.get(collection_name=self.collection_name, ids=vector_id)
             if not existing:
