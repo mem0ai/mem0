@@ -747,6 +747,37 @@ describe("Memory - deleteAll()", () => {
 
 // ─── getAll() ────────────────────────────────────────────
 
+// ─── reset() ─────────────────────────────────────────────
+
+describe("Memory - reset()", () => {
+  test("rejects when the vector collection cannot be deleted (#8079)", async () => {
+    const memory = createMemory();
+    const userId = `reset_test_${Date.now()}`;
+    await memory.add("I love AI", { userId });
+
+    const failure = new Error("simulated deleteCol failure");
+    const store = (memory as any).vectorStore;
+    jest.spyOn(store, "deleteCol").mockRejectedValueOnce(failure);
+    const consoleSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    await expect(memory.reset()).rejects.toBe(failure);
+
+    // The instance was still re-initialized, so it keeps working after the error.
+    const result = await memory.getAll({ filters: { user_id: userId } });
+    expect(Array.isArray(result.results)).toBe(true);
+
+    consoleSpy.mockRestore();
+    await memory.reset();
+  });
+
+  test("resolves when the collection is deleted", async () => {
+    const memory = createMemory();
+    await expect(memory.reset()).resolves.toBeUndefined();
+  });
+});
+
 describe("Memory - getAll()", () => {
   let memory: Memory;
   const userId = `getall_test_${Date.now()}`;
