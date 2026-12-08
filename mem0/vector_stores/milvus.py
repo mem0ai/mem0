@@ -165,7 +165,13 @@ class MilvusDB(VectorStoreBase):
             elif isinstance(value, str):
                 escaped = value.replace("\\", "\\\\").replace('"', '\\"')
                 operands.append(f'(metadata["{key}"] == "{escaped}")')
-            elif isinstance(value, (int, float, bool)):
+            elif isinstance(value, bool):
+                # Canonical boolean literals are lowercase ("true"/"false"). Milvus
+                # also accepts Python's True/False, but the other providers in this
+                # repo - and the TypeScript Milvus provider - emit lowercase.
+                literal = "true" if value else "false"
+                operands.append(f'(metadata["{key}"] == {literal})')
+            elif isinstance(value, (int, float)):
                 operands.append(f'(metadata["{key}"] == {value})')
             else:
                 raise ValueError(
