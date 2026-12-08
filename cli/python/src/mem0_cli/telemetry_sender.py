@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.request
+from pathlib import Path
 
 
 def _load_context() -> dict:
@@ -85,15 +86,21 @@ def _resolve_and_cache_email(ctx: dict, payload: dict) -> None:
 
 
 def _cache_email(config_path: str | None, email: str) -> None:
-    """Write user_email into the config file for future runs."""
+    """Write user_email into the config file for future runs.
+
+    The write is atomic (temp file + rename) because this runs in a detached
+    subprocess that can be killed at any moment; a truncate-in-place write
+    here corrupts config.json for the parent CLI process.
+    """
     if not config_path:
         return
     try:
+        from mem0_cli.config import atomic_write_json
+
         with open(config_path) as f:
             cfg = json.load(f)
         cfg.setdefault("platform", {})["user_email"] = email
-        with open(config_path, "w") as f:
-            json.dump(cfg, f, indent=2)
+        atomic_write_json(Path(config_path), cfg, indent=2)
     except Exception:
         pass
 
