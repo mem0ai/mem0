@@ -61,7 +61,6 @@
     "memory"
   ],
   "author": "Deshraj Yadav",
-  "license": "Apache-2.0",
   "devDependencies": {
     "@types/node": "^22.7.6",
     "@types/uuid": "^9.0.8",

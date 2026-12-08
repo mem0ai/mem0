@@ -6,9 +6,6 @@
 		"contact": {
 			"email": "support@mem0.ai"
 		},
-		"license": {
-			"name": "Apache 2.0"
-		},
 		"version": "v1"
 	},
 	"servers": [

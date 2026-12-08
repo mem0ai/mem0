@@ -73,7 +73,6 @@ After installing, just ask Claude:
 skills/mem0-cli/
 ├── SKILL.md                          # Skill definition and instructions
 ├── README.md                         # This file
-├── LICENSE                           # Apache-2.0
 └── references/                       # Documentation (loaded on demand)
     ├── command-reference.md           # Every command, flag, option, and example
     ├── configuration.md               # Config file, env vars, precedence, init wizard
@@ -96,7 +95,3 @@ This skill is part of the **Mem0 skill graph** -- three interconnected skills fo
 | **mem0** | Python/TypeScript SDK, REST API, framework integrations | [local](../mem0/SKILL.md) / [GitHub](https://github.com/mem0ai/mem0/tree/main/skills/mem0) |
 | **mem0-cli** (this skill) | Terminal commands for memory operations | [local](./SKILL.md) / [GitHub](https://github.com/mem0ai/mem0/tree/main/skills/mem0-cli) |
 | **mem0-vercel-ai-sdk** | Vercel AI SDK provider with automatic memory | [local](../mem0-vercel-ai-sdk/SKILL.md) / [GitHub](https://github.com/mem0ai/mem0/tree/main/skills/mem0-vercel-ai-sdk) |
-
-## License
-
-Apache-2.0

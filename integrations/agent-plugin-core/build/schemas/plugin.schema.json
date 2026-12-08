@@ -29,7 +29,6 @@
     },
     "homepage": { "type": "string" },
     "repository": { "type": "string" },
-    "license": { "type": "string" },
     "keywords": {
       "type": "array",
       "items": { "type": "string" }

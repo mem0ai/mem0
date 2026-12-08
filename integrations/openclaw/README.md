@@ -376,7 +376,3 @@ In platform mode, conversation content is sent to `api.mem0.ai` for processing. 
 | `~/.openclaw/openclaw.json` | Plugin configuration (API keys, user ID, settings) |
 | `~/.mem0/vector_store.db` | Local vector store (open-source mode only) |
 | `~/.mem0/history.db` | Memory edit history (open-source mode only) |
-
-## License
-
-[Apache 2.0](LICENSE)

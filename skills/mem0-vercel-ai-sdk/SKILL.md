@@ -9,7 +9,6 @@ description: >
   apps needing memory-augmented AI.
   DO NOT TRIGGER when: user asks about direct Python/TS SDK calls without Vercel
   (use mem0 skill), or CLI terminal commands (use mem0-cli skill).
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "2.0.0"
