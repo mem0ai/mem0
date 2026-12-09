@@ -26,6 +26,33 @@ beforeEach(() => {
 	vi.unstubAllGlobals();
 });
 
+describe("PlatformBackend validation errors", () => {
+	it.each([
+		[400, "APIError", "Bad request to /v3/memories/add/"],
+		[422, "Error", "HTTP 422"],
+	])("reports structured errors for HTTP %i", async (status, name, prefix) => {
+		mockFetch().mockResolvedValueOnce({
+			ok: false,
+			status,
+			json: async () => ({
+				detail: [
+					{
+						loc: ["body", "metadata"],
+						msg: "Expected a dictionary",
+						input: "private input",
+					},
+					{ loc: ["body", "messages", 0, "content"], msg: "Field required" },
+				],
+			}),
+		});
+
+		await expect(makeBackend().add("test")).rejects.toMatchObject({
+			name,
+			message: `${prefix}: body.metadata: Expected a dictionary; body.messages.0.content: Field required`,
+		});
+	});
+});
+
 describe("deleteEntities", () => {
 	it("returns all results keyed by entity type for a multi-entity delete", async () => {
 		const backend = makeBackend();

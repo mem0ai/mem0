@@ -22,6 +22,32 @@ function encodePathSegment(value: unknown): string {
 	return encodeURIComponent(String(value));
 }
 
+function formatErrorDetail(detail: unknown): string | undefined {
+	if (typeof detail === "string") return detail;
+	if (!Array.isArray(detail)) return undefined;
+
+	const messages = detail.flatMap((entry: unknown) => {
+		if (
+			!entry ||
+			typeof entry !== "object" ||
+			!("msg" in entry) ||
+			typeof entry.msg !== "string"
+		) {
+			return [];
+		}
+		const field =
+			"loc" in entry &&
+			Array.isArray(entry.loc) &&
+			entry.loc.every(
+				(part) => typeof part === "string" || typeof part === "number",
+			)
+				? entry.loc.join(".")
+				: "";
+		return [field ? `${field}: ${entry.msg}` : entry.msg];
+	});
+	return messages.length ? messages.join("; ") : undefined;
+}
+
 export class PlatformBackend implements Backend {
 	private baseUrl: string;
 	private headers: Record<string, string>;
@@ -71,26 +97,23 @@ export class PlatformBackend implements Backend {
 		if (resp.status === 404) {
 			throw new NotFoundError(path);
 		}
-		if (resp.status === 400) {
-			let detail: string;
-			try {
-				const body = (await resp.json()) as Record<string, unknown>;
-				detail =
-					((body.detail ?? body.message ?? JSON.stringify(body)) as string) ??
-					resp.statusText;
-			} catch {
-				detail = resp.statusText;
-			}
-			throw new APIError(path, detail);
-		}
 		if (!resp.ok) {
-			let detail: string = resp.statusText;
+			let detail = resp.statusText;
 			try {
 				const body = (await resp.json()) as Record<string, unknown>;
-				detail = (body.detail ?? body.message ?? resp.statusText) as string;
+				const rawDetail = body.detail ?? body.message;
+				const fallback =
+					resp.status === 400 && rawDetail == null
+						? JSON.stringify(body)
+						: detail;
+				detail =
+					formatErrorDetail(rawDetail) ??
+					formatErrorDetail(body.message) ??
+					fallback;
 			} catch {
-				/* ignore */
+				// Use the HTTP status text if the response is not JSON.
 			}
+			if (resp.status === 400) throw new APIError(path, detail);
 			throw new Error(`HTTP ${resp.status}: ${detail}`);
 		}
 		if (resp.status === 204) {

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import boxen from "boxen";
 import type { Backend } from "../backend/base.js";
 import { colors, printError, printSuccess, timedStatus } from "../branding.js";
-import { formatAgentEnvelope, formatJsonEnvelope } from "../output.js";
+import { formatAgentEnvelope } from "../output.js";
 import { setCurrentCommand } from "../state.js";
 
 const { brand, dim, success, error: errorColor } = colors;
@@ -87,41 +87,48 @@ export async function cmdImport(
 	opts: { userId?: string; agentId?: string; output?: string },
 ): Promise<void> {
 	setCurrentCommand("import");
-	let data: Record<string, unknown>[];
+	const structuredOutput = opts.output === "agent" || opts.output === "json";
+	let data: (Record<string, unknown> | null)[];
 	try {
 		const raw = fs.readFileSync(filePath, "utf-8");
 		const parsed = JSON.parse(raw);
 		data = Array.isArray(parsed) ? parsed : [parsed];
 	} catch (e) {
-		printError(`Failed to read file: ${e instanceof Error ? e.message : e}`);
-		process.exit(1);
+		const error = `Failed to read file: ${e instanceof Error ? e.message : e}`;
+		if (structuredOutput) {
+			formatAgentEnvelope({ command: "import", data: null, error });
+		} else {
+			printError(error);
+		}
+		process.exitCode = 1;
+		return;
 	}
 
 	let added = 0;
-	let failed = 0;
+	const errors: { item: number; error: string }[] = [];
 	const start = performance.now();
 
 	for (let i = 0; i < data.length; i++) {
 		const item = data[i];
-		const content = (item.memory ?? item.text ?? item.content ?? "") as string;
-		if (!content) {
-			failed++;
-			continue;
-		}
-
 		try {
+			const content = item?.memory ?? item?.text ?? item?.content;
+			if (!item || typeof content !== "string" || !content) {
+				throw new Error("Expected non-empty text in memory, text, or content.");
+			}
 			await backend.add(content, undefined, {
 				userId: opts.userId ?? (item.user_id as string | undefined),
 				agentId: opts.agentId ?? (item.agent_id as string | undefined),
 				metadata: item.metadata as Record<string, unknown> | undefined,
 			});
 			added++;
-		} catch {
-			failed++;
+		} catch (e) {
+			errors.push({
+				item: i + 1,
+				error: e instanceof Error ? e.message : String(e),
+			});
 		}
 
-		// Simple progress indicator
-		if ((i + 1) % 10 === 0 || i === data.length - 1) {
+		if (!structuredOutput && ((i + 1) % 10 === 0 || i === data.length - 1)) {
 			process.stdout.write(
 				`\r  ${dim(`Importing memories... ${i + 1}/${data.length}`)}`,
 			);
@@ -129,22 +136,30 @@ export async function cmdImport(
 	}
 
 	const elapsed = (performance.now() - start) / 1000;
-	console.log(); // Clear progress line
+	const failed = errors.length;
+	const error =
+		failed > 0
+			? `Failed to import ${failed} of ${data.length} memories.`
+			: undefined;
+	if (error) process.exitCode = 1;
 
-	if (opts.output === "agent" || opts.output === "json") {
+	if (structuredOutput) {
 		formatAgentEnvelope({
 			command: "import",
-			data: {
-				added,
-				failed,
-			},
+			data: { added, failed, errors: error ? errors : undefined },
+			error,
 			durationMs: Math.round(elapsed * 1000),
 		});
 		return;
 	}
 
-	printSuccess(`Imported ${added} memories (${elapsed.toFixed(2)}s)`);
-	if (failed > 0) {
-		printError(`${failed} memories failed to import.`);
+	console.log(); // Clear progress line
+	if (error) {
+		for (const failure of errors) {
+			printError(`Item ${failure.item}: ${failure.error}`);
+		}
+		printError(`${error} Imported ${added} memories.`);
+	} else {
+		printSuccess(`Imported ${added} memories (${elapsed.toFixed(2)}s)`);
 	}
 }

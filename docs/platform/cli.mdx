@@ -260,6 +260,8 @@ mem0 import data.json --user-id alice
 
 The file should be a JSON array where each item has a `memory` (or `text` or `content`) field and optional `user_id`, `agent_id`, and `metadata` fields.
 
+In the Node CLI (`@mem0/cli`), import continues after an item fails and exits with code `1` if any items fail. In JSON and agent modes, `added` counts items the backend accepts, including items it queues for processing, and `failed` counts rejected items. On item failures, `data.errors` lists each failed item's 1-based position (`item`) and message (`error`).
+
 | Flag | Description |
 |------|-------------|
 | `-u, --user-id` | Default user for items that do not set their own |

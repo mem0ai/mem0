@@ -363,14 +363,16 @@ export function sanitizeAgentData(command: string, data: unknown): unknown {
 export function formatAgentEnvelope(opts: {
 	command: string;
 	data: unknown;
+	error?: string;
 	durationMs?: number;
 	scope?: Record<string, string | undefined>;
 	count?: number;
 }): void {
 	const envelope: Record<string, unknown> = {
-		status: "success",
+		status: opts.error === undefined ? "success" : "error",
 		command: opts.command,
 	};
+	if (opts.error !== undefined) envelope.error = opts.error;
 	if (opts.durationMs !== undefined) envelope.duration_ms = opts.durationMs;
 	if (opts.scope) {
 		const filtered = Object.fromEntries(

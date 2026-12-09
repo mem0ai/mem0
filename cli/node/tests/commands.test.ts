@@ -2,9 +2,11 @@
  * Tests for CLI commands using mock backend.
  */
 
+import fs from "node:fs";
 import { Command } from "commander";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backend } from "../src/backend/base.js";
+import { cmdImport } from "../src/commands/utils.js";
 import { setAgentMode } from "../src/state.js";
 import { createMockBackend } from "./setup.js";
 
@@ -34,6 +36,77 @@ afterEach(() => {
 	console.log = originalLog;
 	console.error = originalError;
 	setAgentMode(false);
+});
+
+describe("cmdImport", () => {
+	const originalExitCode = process.exitCode;
+
+	afterEach(() => {
+		process.exitCode = originalExitCode;
+		vi.restoreAllMocks();
+	});
+
+	it("writes one JSON result on success", async () => {
+		vi.spyOn(fs, "readFileSync").mockReturnValue('[{"memory":"first"}]');
+		const progress = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+
+		await cmdImport(mockBackend, "memories.json", { output: "json" });
+
+		expect(process.exitCode ?? 0).toBe(0);
+		expect(progress).not.toHaveBeenCalled();
+		expect(JSON.parse(output)).toMatchObject({
+			status: "success",
+			command: "import",
+			data: { added: 1, failed: 0 },
+		});
+	});
+
+	it("reports a failed import in text mode", async () => {
+		vi.spyOn(fs, "readFileSync").mockReturnValue('[{"memory":"first"}]');
+		vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		vi.mocked(mockBackend.add).mockRejectedValueOnce(new Error("write rejected"));
+
+		await cmdImport(mockBackend, "memories.json", { output: "text" });
+
+		expect(process.exitCode).toBe(1);
+		expect(errOutput).toContain("Item 1: write rejected");
+		expect(errOutput).toContain("Imported 0 memories");
+	});
+
+	it("keeps importing after a failed item and reports partial failure in agent mode", async () => {
+		setAgentMode(true);
+		vi.spyOn(fs, "readFileSync").mockReturnValue(
+			'[{"memory":"first"},null,{"text":"third"}]',
+		);
+		const progress = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+		vi.mocked(mockBackend.add).mockRejectedValueOnce(new Error("write rejected"));
+
+		await cmdImport(mockBackend, "memories.json", {
+			output: "agent",
+			userId: "alice",
+		});
+
+		expect(mockBackend.add).toHaveBeenCalledTimes(2);
+		expect(mockBackend.add).toHaveBeenLastCalledWith(
+			"third",
+			undefined,
+			expect.objectContaining({ userId: "alice" }),
+		);
+		expect(process.exitCode).toBe(1);
+		expect(progress).not.toHaveBeenCalled();
+		expect(JSON.parse(output)).toMatchObject({
+			status: "error",
+			command: "import",
+			data: {
+				added: 1,
+				failed: 2,
+				errors: [
+					{ item: 1, error: "write rejected" },
+					{ item: 2, error: expect.stringContaining("content") },
+				],
+			},
+		});
+	});
 });
 
 describe("cmdAdd", () => {
