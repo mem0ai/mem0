@@ -51,6 +51,10 @@ class Supabase(VectorStoreBase):
         collections = self.list_cols()
         if collection_name not in collections:
             self.create_col(embedding_model_dims)
+        else:
+            self.collection = self.db.get_or_create_collection(
+                name=self.collection_name, dimension=self.embedding_model_dims
+            )
 
     def _preprocess_filters(self, filters: Optional[dict] = None) -> Optional[dict]:
         """
@@ -156,7 +160,7 @@ class Supabase(VectorStoreBase):
         Args:
             vector_id (str): ID of the vector to delete
         """
-        self.collection.delete([(vector_id,)])
+        self.collection.delete([vector_id])
 
     def update(self, vector_id: str, vector: Optional[List[float]] = None, payload: Optional[dict] = None):
         """
@@ -190,7 +194,7 @@ class Supabase(VectorStoreBase):
         Returns:
             Optional[OutputData]: Retrieved vector data or None if not found
         """
-        result = self.collection.fetch([(vector_id,)])
+        result = self.collection.fetch([vector_id])
         if not result:
             return None
 
@@ -204,7 +208,7 @@ class Supabase(VectorStoreBase):
         Returns:
             List[str]: List of collection names
         """
-        return self.db.list_collections()
+        return [col.name if hasattr(col, "name") else col for col in self.db.list_collections()]
 
     def delete_col(self):
         """Delete the collection."""
