@@ -3,8 +3,9 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Column, MetaData, String, Table
+from sqlalchemy import JSON, Column, MetaData, String, Table, create_engine
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import sessionmaker
 
 from mem0.configs.vector_stores.supabase import IndexMeasure, IndexMethod
 from mem0.vector_stores.supabase import VECS_MAX_QUERY_LIMIT, Supabase
@@ -41,8 +42,6 @@ def supabase_instance(mock_vecs_client, mock_collection):
         index_measure=IndexMeasure.COSINE,
     )
 
-    # Manually set the collection attribute since we're mocking the initialization
-    instance.collection = mock_collection
     return instance
 
 
@@ -85,7 +84,7 @@ def test_search_vectors(supabase_instance, mock_collection):
 def test_delete_vector(supabase_instance, mock_collection):
     vector_id = "id1"
     supabase_instance.delete(vector_id=vector_id)
-    mock_collection.delete.assert_called_once_with([("id1",)])
+    mock_collection.delete.assert_called_once_with(["id1"])
 
 
 def _session_matching(mock_collection, rowcount):
@@ -145,7 +144,7 @@ def test_get_vector(supabase_instance, mock_collection):
 
     result = supabase_instance.get(vector_id="id1")
 
-    mock_collection.fetch.assert_called_once_with([("id1",)])
+    mock_collection.fetch.assert_called_once_with(["id1"])
     assert result.id == "id1"
     assert result.payload == {"name": "vector1"}
 
@@ -244,3 +243,96 @@ def test_preprocess_filters(supabase_instance):
 
     # Test None filters
     assert supabase_instance._preprocess_filters(None) is None
+
+
+def test_init_existing_collection_object_does_not_rebuild_index(mock_vecs_client, mock_collection):
+    mock_vecs_client.return_value.list_collections.return_value = [mock_collection]
+    mock_vecs_client.return_value.get_or_create_collection.return_value = mock_collection
+
+    instance = Supabase(
+        connection_string="postgresql://user:password@localhost:5432/test",
+        collection_name="test_collection",
+        embedding_model_dims=1536,
+        index_method=IndexMethod.HNSW,
+        index_measure=IndexMeasure.COSINE,
+    )
+
+    assert instance.list_cols() == ["test_collection"]
+    assert instance.collection is mock_collection
+    mock_vecs_client.return_value.get_or_create_collection.assert_called_once_with(
+        name="test_collection", dimension=1536
+    )
+    mock_collection.create_index.assert_not_called()
+
+
+def test_init_existing_collection_name_binds_collection_without_rebuilding_index(mock_vecs_client, mock_collection):
+    mock_vecs_client.return_value.list_collections.return_value = ["test_collection"]
+    mock_vecs_client.return_value.get_or_create_collection.return_value = mock_collection
+
+    instance = Supabase(
+        connection_string="postgresql://user:password@localhost:5432/test",
+        collection_name="test_collection",
+        embedding_model_dims=1536,
+    )
+
+    assert instance.collection is mock_collection
+    mock_collection.create_index.assert_not_called()
+
+
+def test_init_missing_collection_creates_collection_and_index(mock_vecs_client, mock_collection):
+    mock_vecs_client.return_value.list_collections.return_value = []
+    mock_vecs_client.return_value.get_or_create_collection.return_value = mock_collection
+
+    instance = Supabase(
+        connection_string="postgresql://user:password@localhost:5432/test",
+        collection_name="test_collection",
+        embedding_model_dims=1536,
+        index_method=IndexMethod.HNSW,
+        index_measure=IndexMeasure.COSINE,
+    )
+
+    assert instance.collection is mock_collection
+    mock_vecs_client.return_value.get_or_create_collection.assert_called_once_with(
+        name="test_collection", dimension=1536
+    )
+    mock_collection.create_index.assert_called_once_with(method="hnsw", measure="cosine_distance")
+
+
+def test_get_and_delete_work_with_real_vecs_collection_methods(mock_vecs_client):
+    import vecs
+
+    engine = create_engine("sqlite:///:memory:")
+    meta = MetaData()
+    table = Table(
+        "test_collection",
+        meta,
+        Column("id", String, primary_key=True),
+        Column("vec", String),
+        Column("metadata", JSON),
+    )
+    meta.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    with Session() as sess, sess.begin():
+        sess.execute(table.insert().values(id="id1", vec="[0.1,0.2]", metadata={"name": "vector1"}))
+
+    col = object.__new__(vecs.Collection)
+    col.name = "test_collection"
+    col.table = table
+    col.client = Mock(Session=Session)
+
+    mock_vecs_client.return_value.list_collections.return_value = [col]
+    mock_vecs_client.return_value.get_or_create_collection.return_value = col
+
+    instance = Supabase(
+        connection_string="postgresql://user:password@localhost:5432/test",
+        collection_name="test_collection",
+        embedding_model_dims=2,
+    )
+
+    got = instance.get("id1")
+    assert got is not None
+    assert got.id == "id1"
+    assert got.payload == {"name": "vector1"}
+
+    instance.delete("id1")
+    assert instance.get("id1") is None
