@@ -1419,7 +1419,11 @@ def main() -> None:
     # Special case: `mem0 init --agent` is a subcommand flag (Agent Mode bootstrap)
     # consumed by init_cmd, not a global JSON-output toggle — leave it in argv.
     argv_rest = sys.argv[1:]
-    is_init = "init" in argv_rest
+    # `init` only bootstraps Agent Mode from the subcommand position. Matching it
+    # anywhere in argv misfires when it appears as payload — e.g.
+    # `mem0 add init --agent` — and leaves `--agent` for Typer to reject.
+    first_positional = next((a for a in argv_rest if not a.startswith("-")), None)
+    is_init = first_positional == "init"
     _global_flags = {"--json"} if is_init else {"--json", "--agent"}
     if any(a in _global_flags for a in argv_rest):
         from mem0_cli.state import set_agent_mode
