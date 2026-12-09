@@ -340,10 +340,15 @@ class TestMilvusDB:
         assert result == r'(metadata["user_id"] == "alice\\path\"beta")'
 
     def test_create_filter_renders_boolean(self, milvus_db):
-        """Boolean values must be rendered unquoted in the backend's expected format."""
+        """Boolean values must be rendered as the lowercase literals Milvus expects."""
         result = milvus_db._create_filter({"active": True, "deleted": False})
-        assert '(metadata["active"] == True)' in result
-        assert '(metadata["deleted"] == False)' in result
+        assert result == '(metadata["active"] == true) and (metadata["deleted"] == false)'
+
+    def test_create_filter_normalizes_only_the_boolean_operand(self, milvus_db):
+        """Only the boolean operand is normalized; string values keep their original casing."""
+        result = milvus_db._create_filter({"active": True, "label": "TrueNorth"})
+        assert '(metadata["active"] == true)' in result
+        assert '(metadata["label"] == "TrueNorth")' in result
 
     def test_update_omits_text_field_on_pre_v3_collection(self, mock_milvus_client):
         """update() must not include 'text' for collections without BM25 schema."""
