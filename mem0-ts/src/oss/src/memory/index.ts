@@ -202,6 +202,13 @@ function validateSearchParams(threshold?: number, topK?: number): void {
   }
 }
 
+const DASH_SEPARATED_ENTITY_STORES = new Set([
+  "pinecone",
+  "azure-ai-search",
+  "s3_vectors",
+  "s3-vectors",
+]);
+
 export class Memory {
   private config: MemoryConfig;
   private customInstructions: string | undefined;
@@ -318,7 +325,11 @@ export class Memory {
   private async getEntityStore(): Promise<VectorStore> {
     if (!this._entityStore) {
       const entityProvider = this.config.vectorStore.provider;
-      const entityCollectionName = `${this.collectionName}_entities`;
+      // Pinecone, Azure AI Search and S3 Vectors index names cannot contain underscores.
+      const separator = DASH_SEPARATED_ENTITY_STORES.has(entityProvider)
+        ? "-"
+        : "_";
+      const entityCollectionName = `${this.collectionName}${separator}entities`;
       const entityConfig: VectorStoreConfig = {
         ...this.config.vectorStore.config,
         collectionName: entityCollectionName,
