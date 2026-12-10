@@ -39,7 +39,16 @@ class OpenAILLM(LLMBase):
         if not self.config.model:
             self.config.model = "gpt-5-mini"
 
-        if os.environ.get("OPENROUTER_API_KEY"):  # Use OpenRouter
+        if os.environ.get("AI_GATEWAY_API_KEY") or os.environ.get("VERCEL_AI_GATEWAY_API_KEY"):  # Use Vercel AI Gateway
+            self.client = OpenAI(
+                api_key=self.config.api_key
+                or os.environ.get("AI_GATEWAY_API_KEY")
+                or os.environ.get("VERCEL_AI_GATEWAY_API_KEY"),
+                base_url=self.config.vercel_ai_gateway_base_url
+                or os.getenv("VERCEL_AI_GATEWAY_API_BASE")
+                or "https://ai-gateway.vercel.sh/v1",
+            )
+        elif os.environ.get("OPENROUTER_API_KEY"):  # Use OpenRouter
             self.client = OpenAI(
                 api_key=os.environ.get("OPENROUTER_API_KEY"),
                 base_url=self.config.openrouter_base_url
