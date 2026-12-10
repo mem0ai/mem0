@@ -134,6 +134,14 @@ class MilvusDB(VectorStoreBase):
         # Batch insert all records at once for better performance and consistency.
         # Only include the `text` field when the collection's schema has it — legacy
         # collections created pre-v3 reject unknown top-level fields.
+        if payloads is None:
+            payloads = [None] * len(ids)
+        if not (len(ids) == len(vectors) == len(payloads)):
+            raise ValueError(
+                f"ids, vectors, and payloads must have the same length "
+                f"(ids={len(ids)}, vectors={len(vectors)}, payloads={len(payloads)})"
+            )
+
         def _build_record(idx, embedding, metadata):
             record = {"id": idx, "vectors": embedding, "metadata": metadata}
             if self._has_bm25_schema:
