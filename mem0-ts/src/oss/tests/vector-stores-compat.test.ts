@@ -5487,6 +5487,37 @@ describe("Memory class – backward compat with all providers", () => {
     expect(entityStore.initialize).toHaveBeenCalled();
   });
 
+  it.each(["pinecone", "azure-ai-search", "s3_vectors"])(
+    "names the %s entity store without an underscore",
+    async (provider) => {
+      const primaryStore = createMockVectorStore();
+      const entityStore = createMockVectorStore();
+      mockVectorStoreFactory.create
+        .mockReturnValueOnce(primaryStore)
+        .mockReturnValueOnce(entityStore);
+
+      const mem = new MemoryClass({
+        embedder: { provider: "openai", config: { apiKey: "k" } },
+        vectorStore: {
+          provider,
+          config: { collectionName: "memories", dimension: 1536 },
+        },
+        llm: { provider: "openai", config: { apiKey: "k" } },
+        disableHistory: true,
+      });
+
+      await mem.getAll({ filters: { user_id: "u1" } });
+      await (mem as any).getEntityStore();
+
+      // These stores reject underscores in index names, so "memories_entities" would fail.
+      expect(mockVectorStoreFactory.create).toHaveBeenNthCalledWith(
+        2,
+        provider,
+        expect.objectContaining({ collectionName: "memories-entities" }),
+      );
+    },
+  );
+
   it("propagates init error to public methods", async () => {
     const failingEmbedder = {
       embed: jest.fn().mockRejectedValue(new Error("Embedder unreachable")),
