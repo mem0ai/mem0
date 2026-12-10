@@ -12,6 +12,8 @@ Expired memories are hidden by default. Pass `show_expired: true` to include mem
 
 Python uses `show_expired`; TypeScript uses `showExpired`.
 
+Superseded (corrected) memories are hidden by default — search returns the current truth, and a superseded hit is replaced by its latest active version so a correction never drops a fact from results. Pass `latest_only: false` to include superseded memories (the full history) in the results. See [Dream › How reads change](/platform/features/dream#how-reads-change-with-dream) for the full behaviour. (This default applies only to `search`; `get` still returns superseded memories by default.)
+
 The `filters` object supports complex logical operations (AND, OR, NOT) and comparison operators:
 - `in`: Matches any of the values specified
 - `gte`: Greater than or equal to
@@ -29,6 +31,7 @@ The `filters` object supports complex logical operations (AND, OR, NOT) and comp
 | `top_k` | `10` (range 1–1000) |
 | `threshold` | `0.1` (pass `0.0` to disable) |
 | `rerank` | `false` (pass `true` to enable) |
+| `latest_only` | `true` (superseded hidden; pass `false` to include superseded history) |
 
 <CodeGroup>
 ```python Platform API Example
