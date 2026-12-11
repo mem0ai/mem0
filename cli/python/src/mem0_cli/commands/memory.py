@@ -554,8 +554,15 @@ def cmd_delete(
         except Exception as e:
             print_error(err_console, str(e))
             raise typer.Exit(1) from None
-        format_single_memory(console, mem, output)
-        print_info(console, "No changes made (dry run).")
+        if output == "agent":
+            format_agent_envelope(
+                console,
+                command="delete",
+                data={"dry_run": True, "memory": mem},
+            )
+        else:
+            format_single_memory(console, mem, output)
+            print_info(console, "No changes made (dry run).")
         return
 
     _start = _time.perf_counter()
@@ -657,8 +664,16 @@ def cmd_delete_all(
             print_error(err_console, str(e))
             raise typer.Exit(1) from None
         count = len(results)
-        print_info(console, f"Would delete {count} memor{'y' if count == 1 else 'ies'}.")
-        print_info(console, "No changes made (dry run).")
+        if output == "agent":
+            format_agent_envelope(
+                console,
+                command="delete-all",
+                data={"dry_run": True},
+                count=count,
+            )
+        else:
+            print_info(console, f"Would delete {count} memor{'y' if count == 1 else 'ies'}.")
+            print_info(console, "No changes made (dry run).")
         return
 
     if not force:
