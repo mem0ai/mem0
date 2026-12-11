@@ -390,7 +390,7 @@ describe("ConfigManager", () => {
       });
 
       // DeepSeekLLM falls back to "deepseek-chat" when model is unset. Injecting
-      // "gpt-5-mini" here made that fallback unreachable.
+      // "gpt-6-luna" here made that fallback unreachable.
       expect(cfg.llm.config.model).toBeUndefined();
     });
 
@@ -403,7 +403,7 @@ describe("ConfigManager", () => {
         });
 
         expect(cfg.llm.config.baseURL).toBe("https://api.openai.com/v1");
-        expect(cfg.llm.config.model).toBe("gpt-5-mini");
+        expect(cfg.llm.config.model).toBe("gpt-6-luna");
       }
     });
 

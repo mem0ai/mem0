@@ -8,7 +8,7 @@ from typing import Any
 from hermes_constants import get_hermes_home
 
 LLM_PROVIDERS: dict[str, dict[str, Any]] = {
-    "openai": {"label": "OpenAI", "needs_key": True, "env_var": "OPENAI_API_KEY", "default_model": "gpt-5-mini", "base_url_key": "openai_base_url"},
+    "openai": {"label": "OpenAI", "needs_key": True, "env_var": "OPENAI_API_KEY", "default_model": "gpt-6-luna", "base_url_key": "openai_base_url"},
     "ollama": {"label": "Ollama (local)", "needs_key": False, "default_model": "llama3.1:8b", "default_url": "http://localhost:11434", "base_url_key": "ollama_base_url", "pip_dep": "ollama"},
 }
 
