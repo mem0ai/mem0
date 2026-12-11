@@ -136,6 +136,7 @@ class Mem0MemoryProvider(MemoryProvider):
         self._prefetch_done = self._atexit_registered = False
         self._consecutive_failures, self._breaker_open_until = 0, 0.0  # circuit breaker state
         self._breaker_lock, self._sync_lock, self._prefetch_lock = threading.Lock(), threading.Lock(), threading.Lock()
+        self._hybrid_search = False  # opt-in Dense + BM25+ hybrid search (OSS mode only)
 
     @property
     def name(self) -> str:
@@ -161,6 +162,7 @@ class Mem0MemoryProvider(MemoryProvider):
             {"key": "user_id", "description": "User identifier", "default": "hermes-user"},
             {"key": "agent_id", "description": "Agent identifier", "default": "hermes"},
             {"key": "rerank", "description": "Enable reranking for recall", "default": "false", "choices": ["true", "false"]},
+            {"key": "hybrid_search", "description": "Enable Dense + BM25+ hybrid search (OSS mode)", "default": "false", "choices": ["true", "false"]},
         ]
 
     def post_setup(self, hermes_home: str, config: dict) -> None:
@@ -240,6 +242,8 @@ class Mem0MemoryProvider(MemoryProvider):
             self._sync_max_chars = int(cfg.get("sync_max_chars") or _SYNC_MSG_MAX_CHARS)
         except (ValueError, TypeError):
             self._sync_max_chars = _SYNC_MSG_MAX_CHARS
+        # Opt-in Dense + BM25+ hybrid search; ignored by Platform / SelfHosted backends.
+        self._hybrid_search = bool(cfg.get("hybrid_search", False))
         self._backend = self._create_backend()
         if self._backend and not self._atexit_registered:
             atexit.register(self.shutdown)
@@ -248,7 +252,7 @@ class Mem0MemoryProvider(MemoryProvider):
     def _search(self, query: str, top_k: int = 10, rerank: bool = False, backend=None) -> list:
         # Scoped to user_id only — by design — so recall surfaces memories from any gateway/agent under this
         # principal; writes attach agent_id and metadata.channel so narrower views remain possible at query time.
-        return (backend or self._backend).search(query, filters={"user_id": self._user_id}, top_k=top_k, rerank=rerank)
+        return (backend or self._backend).search(query, filters={"user_id": self._user_id}, top_k=top_k, rerank=rerank, hybrid=self._hybrid_search)
 
     def _add(self, messages: list, infer: bool):
         metadata = {"channel": self._channel} if self._channel else {}
