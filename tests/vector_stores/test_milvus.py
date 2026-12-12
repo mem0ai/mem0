@@ -141,6 +141,19 @@ class TestMilvusDB:
         assert results[0].id == "mem1"
         assert results[0].score == 0.8
 
+    def test_search_with_boolean_filters(self, milvus_db, mock_milvus_client):
+        mock_milvus_client.search.return_value = [[]]
+
+        milvus_db.search(
+            query="test query",
+            vectors=[0.1] * 1536,
+            filters={"active": True, "deleted": False, "label": "False"},
+        )
+
+        assert mock_milvus_client.search.call_args.kwargs["filter"] == (
+            '(metadata["active"] == true) and (metadata["deleted"] == false) and (metadata["label"] == "False")'
+        )
+
     def test_search_different_user_ids(self, milvus_db, mock_milvus_client):
         """Test that search works with different user_ids (reproduces reported bug)."""
         # This test validates the fix for: "Error with different user_ids"
@@ -340,10 +353,9 @@ class TestMilvusDB:
         assert result == r'(metadata["user_id"] == "alice\\path\"beta")'
 
     def test_create_filter_renders_boolean(self, milvus_db):
-        """Boolean values must be rendered unquoted in the backend's expected format."""
+        """Boolean values must be rendered as unquoted lowercase literals."""
         result = milvus_db._create_filter({"active": True, "deleted": False})
-        assert '(metadata["active"] == True)' in result
-        assert '(metadata["deleted"] == False)' in result
+        assert result == '(metadata["active"] == true) and (metadata["deleted"] == false)'
 
     def test_update_omits_text_field_on_pre_v3_collection(self, mock_milvus_client):
         """update() must not include 'text' for collections without BM25 schema."""
