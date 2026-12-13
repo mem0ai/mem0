@@ -302,7 +302,7 @@ class ChromaDB(VectorStoreBase):
             "nin": "$in",
         }
 
-        def convert_condition(key: str, value: any) -> list:
+        def convert_condition(key: str, value: any, negated: bool = False) -> list:
             """Convert one field condition to a list of single-field ChromaDB clauses."""
             if value == "*":
                 # Wildcard - match any value (ChromaDB doesn't have direct wildcard, so we skip this filter)
@@ -311,12 +311,14 @@ class ChromaDB(VectorStoreBase):
                 # One clause per operator: ChromaDB rejects field expressions
                 # with more than one operator, so a range like
                 # {"gte": 18, "lte": 65} must become two clauses combined
-                # with $and by the caller (previously each operator
-                # overwrote the last, silently dropping bounds).
-                # contains/icontains and unknown operators fall back to equality.
-                return [{key: {op_map.get(op, "$eq"): val}} for op, val in value.items()]
-            # Simple equality
-            return [{key: {"$eq": value}}]
+                # with $and (or $or when negated) by the caller.
+                # contains/icontains and unknown operators fall back to equality
+                # (or inequality when negated).
+                mapping = negate_map if negated else op_map
+                fallback = "$ne" if negated else "$eq"
+                return [{key: {mapping.get(op, fallback): val}} for op, val in value.items()]
+            op = "$ne" if negated else "$eq"
+            return [{key: {op: value}}]
 
         def combine(clauses: list, operator: str):
             """Combine clauses under a logical operator, unwrapping singletons."""
@@ -326,49 +328,34 @@ class ChromaDB(VectorStoreBase):
                 return clauses[0]
             return {operator: clauses}
 
-        processed_filters = []
+        def translate(node: dict[str, any], negated: bool = False):
+            """Recursively translate a filter dict to ChromaDB's where grammar."""
+            clauses = []
+            for key, value in node.items():
+                if key == "$and":
+                    sub_clauses = [c for cond in value if (c := translate(cond, negated=negated)) is not None]
+                    combined = combine(sub_clauses, "$or" if negated else "$and")
+                    if combined is not None:
+                        clauses.append(combined)
+                elif key == "$or":
+                    sub_clauses = [c for cond in value if (c := translate(cond, negated=negated)) is not None]
+                    combined = combine(sub_clauses, "$and" if negated else "$or")
+                    if combined is not None:
+                        clauses.append(combined)
+                elif key == "$not":
+                    if isinstance(value, dict):
+                        combined = translate(value, negated=not negated)
+                    else:
+                        sub_clauses = [c for cond in value if (c := translate(cond, negated=not negated)) is not None]
+                        combined = combine(sub_clauses, "$or" if negated else "$and")
+                    if combined is not None:
+                        clauses.append(combined)
+                else:
+                    field_clauses = convert_condition(key, value, negated=negated)
+                    combined = combine(field_clauses, "$or" if negated else "$and")
+                    if combined is not None:
+                        clauses.append(combined)
 
-        for key, value in where.items():
-            if key == "$or":
-                or_conditions = []
-                for condition in value:
-                    sub_clauses = []
-                    for sub_key, sub_value in condition.items():
-                        sub_clauses.extend(convert_condition(sub_key, sub_value))
-                    combined = combine(sub_clauses, "$and")
-                    if combined:
-                        or_conditions.append(combined)
-                combined_or = combine(or_conditions, "$or")
-                if combined_or:
-                    processed_filters.append(combined_or)
+            return combine(clauses, "$or" if negated else "$and")
 
-            elif key == "$not":
-                negated_per_group = []
-                for condition in value:
-                    negated_fields = []
-                    for sub_key, sub_value in condition.items():
-                        if isinstance(sub_value, dict):
-                            for op, val in sub_value.items():
-                                # Unknown operators mirror the positive-path
-                                # equality fallback as inequality (previously
-                                # they were silently dropped, which could
-                                # erase the entire NOT clause).
-                                negated_fields.append({sub_key: {negate_map.get(op, "$ne"): val}})
-                        else:
-                            negated_fields.append({sub_key: {"$ne": sub_value}})
-                    # NOT(a AND b) == (NOT a) OR (NOT b)
-                    combined = combine(negated_fields, "$or")
-                    if combined:
-                        negated_per_group.append(combined)
-                combined_not = combine(negated_per_group, "$and")
-                if combined_not:
-                    processed_filters.append(combined_not)
-
-            else:
-                # Regular condition
-                combined = combine(convert_condition(key, value), "$and")
-                if combined:
-                    processed_filters.append(combined)
-
-        # Return appropriate format based on number of conditions
-        return combine(processed_filters, "$and")
+        return translate(where)
