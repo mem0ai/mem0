@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -60,3 +61,29 @@ def test_uses_openai_base_url_environment_variable(monkeypatch):
         OpenAIStructuredLLM(OpenAIConfig(api_key="test-api-key"))
 
     mock_openai.assert_called_once_with(api_key="test-api-key", base_url=base_url)
+
+
+def test_generate_response_returns_content(mock_openai_client):
+    """Structured output returns the parsed message content verbatim."""
+    config = OpenAIConfig(model="gpt-4o", temperature=0.3)
+    llm = OpenAIStructuredLLM(config)
+    _mock_parse(mock_openai_client, content="hello world")
+
+    assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "hello world"
+
+
+def test_reasoning_content_fallback_when_content_empty(mock_openai_client):
+    """Structured path: empty content recovers the JSON from reasoning_content."""
+    config = OpenAIConfig(model="deepseek-reasoner")
+    llm = OpenAIStructuredLLM(config)
+
+    message = Mock()
+    message.content = ""
+    message.tool_calls = None
+    message.reasoning_content = 'reasoning...\n{"memory": [{"id": "0", "text": "x"}]}'
+    mock_response = Mock()
+    mock_response.choices = [Mock(message=message)]
+    mock_openai_client.beta.chat.completions.parse.return_value = mock_response
+
+    result = llm.generate_response([{"role": "user", "content": "Hi"}], response_format={"type": "json_object"})
+    assert json.loads(result) == {"memory": [{"id": "0", "text": "x"}]}

@@ -6,11 +6,16 @@ conversational text, markdown code blocks, or both.
 """
 
 import json
+from unittest.mock import Mock
 
 import pytest
 
-from mem0.memory.utils import extract_json, remove_code_blocks
-
+from mem0.memory.utils import (
+    content_with_reasoning_fallback,
+    extract_final_json,
+    extract_json,
+    remove_code_blocks,
+)
 
 # --- Test extract_json ---
 
@@ -230,3 +235,111 @@ I hope this helps!"""
         response = 'Sure! Here are the facts:\n{"facts": ["Name is Alex", "Loves basketball"]}\nHope that helps!'
         result = self._parse_with_fallback(response)
         assert result["facts"] == ["Name is Alex", "Loves basketball"]
+
+
+def _reasoning_msg(content="", reasoning_content=None, reasoning=None):
+    """Build a message mock with explicit reasoning fields (a bare ``Mock`` auto-creates truthy
+    attributes that would defeat the ``isinstance(str)`` guard under test)."""
+    message = Mock()
+    message.content = content
+    message.reasoning_content = reasoning_content
+    message.reasoning = reasoning
+    return message
+
+
+class TestExtractFinalJson:
+    """JSON recovery from reasoning text via json.JSONDecoder().raw_decode."""
+
+    def test_trailing_json_after_prose(self):
+        assert json.loads(extract_final_json('reasoning...\n{"a": 1}')) == {"a": 1}
+
+    def test_nested_objects_returns_outer(self):
+        assert json.loads(extract_final_json('{"a": {"b": 2}}')) == {"a": {"b": 2}}
+
+    def test_last_valid_object_wins(self):
+        assert json.loads(extract_final_json('{"first": 1} {"second": 2}')) == {"second": 2}
+
+    def test_trailing_stray_brace_falls_back(self):
+        assert json.loads(extract_final_json('{"a": 1} note }')) == {"a": 1}
+
+    def test_invalid_later_object_falls_back_to_earlier(self):
+        assert json.loads(extract_final_json('{"a": 1} use {curly braces}')) == {"a": 1}
+
+    def test_fenced_json_recovered(self):
+        assert json.loads(extract_final_json('answer:\n```json\n{"a": 1}\n```')) == {"a": 1}
+
+    def test_think_block_braces_ignored(self):
+        assert json.loads(extract_final_json('<think>{"wrong": 1}</think>{"right": 2}')) == {"right": 2}
+
+    def test_think_only_returns_none(self):
+        assert extract_final_json('<think>{"x": 1}</think>') is None
+
+    def test_no_json_returns_none(self):
+        assert extract_final_json("just prose, no json") is None
+
+    def test_empty_returns_none(self):
+        assert extract_final_json("") is None
+
+    def test_brace_inside_string_value(self):
+        # A brace inside a string must not break matching.
+        text = '{"memory": ["User prefers placing { on a new line"]}'
+        assert json.loads(extract_final_json(text)) == {"memory": ["User prefers placing { on a new line"]}
+
+    def test_brace_and_quote_inside_string(self):
+        text = r'note {"memory": ["weird }{ \" chars"]} end'
+        assert json.loads(extract_final_json(text)) == {"memory": ['weird }{ " chars']}
+
+    def test_control_char_in_string(self):
+        # strict=False matches main.py's json.loads(..., strict=False): a raw newline in a string is tolerated.
+        assert json.loads(extract_final_json('{"memory": ["line1\nline2"]}'), strict=False) == {
+            "memory": ["line1\nline2"]
+        }
+
+    def test_truncated_json_returns_none(self):
+        assert extract_final_json('reasoning {"memory": [{"id": "0", "text": "cut off') is None
+
+    def test_top_level_array_returns_none(self):
+        # The downstream consumer calls .get("memory"), so only objects are useful.
+        assert extract_final_json("answer: [1, 2, 3]") is None
+
+
+class TestContentWithReasoningFallback:
+    """Empty-content reasoning-field recovery, gated on a JSON response_format."""
+
+    JSON = {"type": "json_object"}
+
+    def test_recovers_json_from_reasoning_content(self):
+        message = _reasoning_msg(content="", reasoning_content='think...\n{"memory": []}')
+        assert json.loads(content_with_reasoning_fallback(message, self.JSON)) == {"memory": []}
+
+    def test_recovers_json_from_reasoning_field(self):
+        # vLLM/Groq/gpt-oss/OpenRouter use ``reasoning`` rather than ``reasoning_content``.
+        message = _reasoning_msg(content="", reasoning='cot...\n{"r": 2}')
+        assert json.loads(content_with_reasoning_fallback(message, self.JSON)) == {"r": 2}
+
+    def test_recovers_with_json_schema_format(self):
+        # Structured output (json_schema) is also a JSON request.
+        message = _reasoning_msg(content="", reasoning_content='{"s": 3}')
+        assert json.loads(content_with_reasoning_fallback(message, {"type": "json_schema"})) == {"s": 3}
+
+    def test_nonempty_content_skips_fallback(self):
+        message = _reasoning_msg(content="real answer", reasoning_content='{"other": "json"}')
+        assert content_with_reasoning_fallback(message, self.JSON) == "real answer"
+
+    def test_no_valid_json_returns_original_content(self):
+        message = _reasoning_msg(content="", reasoning_content="just prose, no json")
+        assert content_with_reasoning_fallback(message, self.JSON) == ""
+
+    def test_non_string_reasoning_field_skipped(self):
+        # OpenRouter's ``reasoning`` can be an object; the string guard skips it without crashing.
+        message = _reasoning_msg(content="", reasoning_content={"obj": 1})
+        assert content_with_reasoning_fallback(message, self.JSON) == ""
+
+    def test_gate_closed_without_response_format(self):
+        # No response_format: an incidental JSON object in reasoning must not be injected.
+        message = _reasoning_msg(content="", reasoning_content='chain of thought... {"stray": 1}')
+        assert content_with_reasoning_fallback(message) == ""
+
+    def test_gate_closed_for_non_json_response_format(self):
+        message = _reasoning_msg(content="", reasoning_content='{"stray": 1}')
+        assert content_with_reasoning_fallback(message, {"type": "text"}) == ""
