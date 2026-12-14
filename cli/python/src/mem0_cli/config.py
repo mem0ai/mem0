@@ -65,6 +65,15 @@ class Mem0Config:
     platform: PlatformConfig = field(default_factory=PlatformConfig)
     telemetry: TelemetryConfig = field(default_factory=TelemetryConfig)
     agent_rush: AgentRushConfig = field(default_factory=AgentRushConfig)
+    # Environment variables are per-invocation overrides (see the precedence
+    # note at the top of this file), yet load_config applies them into the
+    # returned object. This field records what load_config overrode, as
+    # ``dotted.path -> (value from config file, env value)``, so save_config
+    # can avoid persisting env-derived values the caller never changed.
+    # Never serialized.
+    env_overrides: dict[str, tuple[str, str]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
 
 SHORT_KEY_ALIASES: dict[str, str] = {
@@ -116,30 +125,28 @@ def load_config() -> Mem0Config:
         agent_rush = data.get("agent_rush", {})
         config.agent_rush.acknowledged_at = agent_rush.get("acknowledged_at", "")
 
-    # Environment variable overrides
-    env_key = os.environ.get("MEM0_API_KEY")
-    if env_key:
-        config.platform.api_key = env_key
+    # Environment variable overrides. Tracked in config.env_overrides so
+    # save_config can roll them back — an env var applies to this invocation
+    # only and must not replace the stored credentials on disk.
+    env_overrides: dict[str, tuple[str, str]] = {}
 
-    env_base = os.environ.get("MEM0_BASE_URL")
-    if env_base:
-        config.platform.base_url = env_base
+    def _apply_env(path: str, attr_owner: object, attr: str, env_name: str) -> None:
+        env_val = os.environ.get(env_name)
+        if env_val is None:
+            return
+        current = getattr(attr_owner, attr)
+        if env_val != current:
+            env_overrides[path] = (current, env_val)
+            setattr(attr_owner, attr, env_val)
 
-    env_user_id = os.environ.get("MEM0_USER_ID")
-    if env_user_id:
-        config.defaults.user_id = env_user_id
+    _apply_env("platform.api_key", config.platform, "api_key", "MEM0_API_KEY")
+    _apply_env("platform.base_url", config.platform, "base_url", "MEM0_BASE_URL")
+    _apply_env("defaults.user_id", config.defaults, "user_id", "MEM0_USER_ID")
+    _apply_env("defaults.agent_id", config.defaults, "agent_id", "MEM0_AGENT_ID")
+    _apply_env("defaults.app_id", config.defaults, "app_id", "MEM0_APP_ID")
+    _apply_env("defaults.run_id", config.defaults, "run_id", "MEM0_RUN_ID")
 
-    env_agent_id = os.environ.get("MEM0_AGENT_ID")
-    if env_agent_id:
-        config.defaults.agent_id = env_agent_id
-
-    env_app_id = os.environ.get("MEM0_APP_ID")
-    if env_app_id:
-        config.defaults.app_id = env_app_id
-
-    env_run_id = os.environ.get("MEM0_RUN_ID")
-    if env_run_id:
-        config.defaults.run_id = env_run_id
+    config.env_overrides = env_overrides
 
     return config
 
@@ -147,6 +154,20 @@ def load_config() -> Mem0Config:
 def save_config(config: Mem0Config) -> None:
     """Write config to disk with secure permissions."""
     ensure_config_dir()
+
+    # Roll back environment overrides that the caller did not explicitly
+    # change: if a field still holds the env value recorded at load time,
+    # restore the on-disk value. Fields the caller modified (e.g. `mem0
+    # config set`) no longer match and are kept as-is. The env values are
+    # re-applied to the in-memory object after the write so callers holding
+    # ``config`` keep seeing their per-invocation overrides.
+    rolled_back: list[tuple[object, str, str]] = []
+    for path, (on_disk_value, env_value) in config.env_overrides.items():
+        section, _, attr = path.partition(".")
+        owner = getattr(config, section, None)
+        if owner is not None and getattr(owner, attr) == env_value:
+            rolled_back.append((owner, attr, env_value))
+            setattr(owner, attr, on_disk_value)
 
     data: dict[str, Any] = {
         "version": config.version,
@@ -191,6 +212,13 @@ def save_config(config: Mem0Config) -> None:
             sync_api_key(config.platform.api_key)
         except Exception:
             pass
+
+    # Restore the per-invocation env overrides on the in-memory object.
+    for owner, attr, env_value in rolled_back:
+        setattr(owner, attr, env_value)
+
+    for owner, attr, env_value in rolled_back:
+        setattr(owner, attr, env_value)
 
 
 def redact_key(key: str) -> str:
