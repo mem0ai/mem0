@@ -295,10 +295,7 @@ export class Memory {
       try {
         await store.close?.();
       } catch (closeError) {
-        console.error(
-          "Failed to close uninitialized vector store:",
-          closeError,
-        );
+        console.error("Store cleanup failed:", closeError);
       }
       throw error;
     }
@@ -1824,9 +1821,8 @@ export class Memory {
     const results = await Promise.allSettled(
       stores.map(async (store) => store?.close?.()),
     );
-    for (const result of results) {
-      if (result.status === "rejected") throw result.reason;
-    }
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 
   async reset(): Promise<void> {
@@ -1858,11 +1854,9 @@ export class Memory {
     }
 
     // A cleanup failure must not leave reset pointing to a closed store.
-    try {
-      await this._closeVectorStores();
-    } catch (error) {
+    await this._closeVectorStores().catch((error) => {
       console.error("Failed to close vector stores during reset:", error);
-    }
+    });
     this._entityStore = undefined;
 
     // Re-initialize factories/clients based on the original config.
