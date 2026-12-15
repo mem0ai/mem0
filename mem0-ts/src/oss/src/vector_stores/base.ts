@@ -24,6 +24,8 @@ export interface VectorStore {
     payload: Record<string, any>,
   ): Promise<boolean | void>;
   delete(vectorId: string): Promise<void>;
+  /** Release resources owned by this store without deleting data. */
+  close?(): void | Promise<void>;
   deleteCol(): Promise<void>;
   list(
     filters?: SearchFilters,

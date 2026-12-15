@@ -216,6 +216,7 @@ export class Memory {
   private _initPromise: Promise<void>;
   private _initError?: Error;
   private _entityStore?: VectorStore;
+  private _closePromise?: Promise<void>;
 
   constructor(config: Partial<MemoryConfig> = {}) {
     // Merge and validate config
@@ -299,6 +300,7 @@ export class Memory {
    */
   private async _ensureInitialized(): Promise<void> {
     await this._initPromise;
+    if (this._closePromise) throw new Error("Memory is closed");
     if (this._initError) {
       // Clear failed state and retry — the embedder or vector store
       // may have been transiently unavailable at startup.
@@ -1789,6 +1791,30 @@ export class Memory {
     return result;
   }
 
+  /**
+   * Release resources without deleting data. Finish pending operations first.
+   * Closing is terminal and repeated calls share the same cleanup.
+   */
+  close(): Promise<void> {
+    return (this._closePromise ??= this._initPromise.then(async () => {
+      try {
+        await this._closeVectorStores();
+      } finally {
+        this.db.close();
+      }
+    }));
+  }
+
+  private async _closeVectorStores(): Promise<void> {
+    const stores = [this.vectorStore, this._entityStore];
+    const results = await Promise.allSettled(
+      stores.map(async (store) => store?.close?.()),
+    );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+
   async reset(): Promise<void> {
     await this._ensureInitialized();
     await this._captureEvent("reset");
@@ -1815,8 +1841,15 @@ export class Memory {
       try {
         await this._entityStore.deleteCol();
       } catch {}
-      this._entityStore = undefined;
     }
+
+    // A cleanup failure must not leave reset pointing to a closed store.
+    try {
+      await this._closeVectorStores();
+    } catch (error) {
+      console.error("Failed to close vector stores during reset:", error);
+    }
+    this._entityStore = undefined;
 
     // Re-initialize factories/clients based on the original config.
     // Dimension is already set in this.config from the initial probe,

@@ -512,7 +512,7 @@ export class MongoDB implements VectorStore {
   }
 
   async close(): Promise<void> {
-    if (this.client) {
+    if (this.client && !this.config.client) {
       await this.client.close();
     }
   }
