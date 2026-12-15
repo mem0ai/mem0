@@ -35,6 +35,8 @@ def plugin(monkeypatch, tmp_path):
         },
         "hermes_constants": {"get_hermes_home": lambda: tmp_path},
     }
+    for parent in {name.partition(".")[0] for name in modules if "." in name}:
+        monkeypatch.setitem(sys.modules, parent, types.ModuleType(parent))
     for name, values in modules.items():
         module = types.ModuleType(name)
         module.__dict__.update(values)
@@ -284,3 +286,69 @@ def test_initialize_tolerates_non_numeric_sync_max_chars(plugin, monkeypatch):
     provider = plugin.Mem0MemoryProvider()
     provider.initialize("test-session")
     assert provider._sync_max_chars == plugin._SYNC_MSG_MAX_CHARS
+
+
+class _Refused(Exception):
+    def __init__(self, status):
+        super().__init__(f"Client error '{status}' for url 'http://mem0/memories'")
+        self.response = types.SimpleNamespace(status_code=status)
+
+
+def _provider(plugin, backend, **config):
+    provider = plugin.Mem0MemoryProvider()
+    provider._auto_sync = plugin._truthy(config.get("auto_sync", True))
+    provider._backend = backend
+    return provider
+
+
+@pytest.mark.parametrize("value", [False, "false", "0", "off"])
+def test_auto_sync_off_skips_the_turn_but_not_explicit_adds(plugin, monkeypatch, value):
+    monkeypatch.setattr(plugin, "_load_config", lambda: {"auto_sync": value})
+    provider = plugin.Mem0MemoryProvider()
+    provider.initialize("test-session")
+    provider._backend = backend = Mock()
+    provider.sync_turn("hello", "hi")
+    assert provider._sync_thread is None
+    backend.add.assert_not_called()
+    provider.handle_tool_call("mem0_add", {"content": "likes tea"})
+    assert backend.add.call_args.kwargs["infer"] is False
+
+
+def test_auto_sync_defaults_on_and_sends_the_turn_for_extraction(plugin, monkeypatch):
+    monkeypatch.setattr(plugin, "_load_config", lambda: {})
+    provider = plugin.Mem0MemoryProvider()
+    provider.initialize("test-session")
+    provider._backend = backend = Mock()
+    provider.sync_turn("hello", "hi")
+    provider._sync_thread.join()
+    assert backend.add.call_args.kwargs["infer"] is True
+
+
+def test_auto_sync_env_default_is_overridden_by_the_file(plugin, monkeypatch, tmp_path):
+    monkeypatch.setattr(plugin, "get_secret", lambda key, default="": "false" if key == "MEM0_AUTO_SYNC" else default)
+    assert plugin._load_config()["auto_sync"] == "false"
+    (tmp_path / "mem0.json").write_text(json.dumps({"auto_sync": True}))
+    assert plugin._load_config()["auto_sync"] is True
+
+
+@pytest.mark.parametrize("status", [401, 403, 409, 422])
+def test_policy_4xx_never_trips_the_breaker(plugin, status):
+    backend = Mock()
+    backend.add.side_effect = backend.search.side_effect = _Refused(status)
+    provider = _provider(plugin, backend)
+    for _ in range(plugin._BREAKER_THRESHOLD * 2):
+        assert provider._try(lambda: backend.add([]), lambda *args: None, "x") is None
+        provider.handle_tool_call("mem0_add", {"content": "fact"})
+        provider.handle_tool_call("mem0_search", {"query": "fact"})
+    assert not provider._is_breaker_open()
+    assert provider._consecutive_failures == 0
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 503])
+def test_retryable_and_server_errors_still_trip_the_breaker(plugin, status):
+    backend = Mock()
+    backend.add.side_effect = _Refused(status)
+    provider = _provider(plugin, backend)
+    for _ in range(plugin._BREAKER_THRESHOLD):
+        provider._try(lambda: backend.add([]), lambda *args: None, "x")
+    assert provider._is_breaker_open()

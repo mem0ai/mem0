@@ -73,6 +73,16 @@ def _is_client_error(exc: Exception) -> bool:
     return type(exc).__name__ in _CLIENT_ERROR_TYPES or any(s in err_str for s in ("404", "not found", "valid uuid"))
 
 
+def _is_policy_error(exc: Exception) -> bool:
+    """True for an HTTP 4xx the server chose to send (not 408/429): it is up, so it must not trip the breaker."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 429)
+
+
+def _truthy(value: Any) -> bool:
+    return value if isinstance(value, bool) else str(value).strip().lower() not in ("false", "0", "no", "off")
+
+
 def _load_config() -> dict:
     """Env vars provide defaults; $HERMES_HOME/mem0.json overrides individual keys.
     Layering avoids a silent failure when the JSON file exists but lacks fields
@@ -87,6 +97,8 @@ def _load_config() -> dict:
               "agent_id": get_secret("MEM0_AGENT_ID", "") or "hermes", "oss": {}}
     if user_id := get_secret("MEM0_USER_ID", ""):  # only when explicitly configured, so initialize() can fall back to the gateway-native id
         config["user_id"] = user_id
+    if auto_sync := get_secret("MEM0_AUTO_SYNC", ""):
+        config["auto_sync"] = auto_sync
     file_cfg = read_json_or_empty(get_hermes_home() / "mem0.json")
     config.update({k: v for k, v in file_cfg.items() if v is not None and v != ""})
     # MEM0_API_KEY authenticates the Platform and self-hosted HTTP backends; pure OSS mode builds its
@@ -131,6 +143,7 @@ class Mem0MemoryProvider(MemoryProvider):
         self._config = self._backend = self._sync_thread = self._prefetch_thread = None
         self._mode, self._api_key, self._host, self._user_id, self._agent_id = "platform", "", "", _DEFAULT_USER_ID, "hermes"
         self._rerank_default, self._channel = False, "cli"  # channel = gateway name (cli/telegram/discord/...)
+        self._auto_sync = True
         self._sync_max_chars = _SYNC_MSG_MAX_CHARS
         self._prefetch_query = self._prefetch_result = ""
         self._prefetch_done = self._atexit_registered = False
@@ -161,6 +174,7 @@ class Mem0MemoryProvider(MemoryProvider):
             {"key": "user_id", "description": "User identifier", "default": "hermes-user"},
             {"key": "agent_id", "description": "Agent identifier", "default": "hermes"},
             {"key": "rerank", "description": "Enable reranking for recall", "default": "false", "choices": ["true", "false"]},
+            {"key": "auto_sync", "description": "Send every turn to Mem0 for extraction", "default": "true", "choices": ["true", "false"]},
         ]
 
     def post_setup(self, hermes_home: str, config: dict) -> None:
@@ -219,7 +233,8 @@ class Mem0MemoryProvider(MemoryProvider):
         try:
             result = call()
         except Exception as e:
-            self._record_failure()
+            if not _is_policy_error(e):
+                self._record_failure()
             log(msg, e)
             return None
         self._record_success()
@@ -236,6 +251,7 @@ class Mem0MemoryProvider(MemoryProvider):
         _rr = cfg.get("rerank", False)
         self._rerank_default = _rr.lower() in ("true", "1", "yes") if isinstance(_rr, str) else bool(_rr)
         self._channel = kwargs.get("platform") or "cli"
+        self._auto_sync = _truthy(cfg.get("auto_sync", True))
         try:
             self._sync_max_chars = int(cfg.get("sync_max_chars") or _SYNC_MSG_MAX_CHARS)
         except (ValueError, TypeError):
@@ -304,7 +320,7 @@ class Mem0MemoryProvider(MemoryProvider):
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "") -> None:
         """Send the turn to Mem0 for server-side fact extraction (non-blocking)."""
-        if self._backend is None or self._is_breaker_open():
+        if self._backend is None or not self._auto_sync or self._is_breaker_open():
             return
 
         def _sync():
@@ -399,7 +415,7 @@ class Mem0MemoryProvider(MemoryProvider):
             client = _is_client_error(e)
             if client and on_client_error == "not_found":
                 return tool_error(f"Memory not found: {args['memory_id']}")
-            if not client or on_client_error == "count":
+            if (not client or on_client_error == "count") and not _is_policy_error(e):
                 self._record_failure()
             return tool_error(self._format_error(label, e))
         self._record_success()

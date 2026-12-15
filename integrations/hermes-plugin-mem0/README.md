@@ -76,10 +76,11 @@ Settings live in `$HERMES_HOME/mem0.json`; the default Hermes home is `~/.hermes
 | `user_id` | gateway user ID, then `hermes-user` | Set a stable ID to share memories across gateways |
 | `agent_id` | `hermes` | Agent identifier attached to writes |
 | `rerank` | `false` | Platform reranking for automatic recall and tool searches that omit `rerank` |
+| `auto_sync` | `true` | Send each turn for server-side extraction. `false` keeps recall, search and explicit `mem0_add` (stored verbatim) and skips the per-turn add, for servers that refuse `infer: true` |
 | `sync_max_chars` | `450` | Maximum characters per user/assistant message sent for automatic extraction |
 | `oss` | `{}` | OSS LLM, embedder, and vector-store configuration written by setup |
 
-`MEM0_MODE`, `MEM0_HOST`, `MEM0_USER_ID`, and `MEM0_AGENT_ID` provide environment defaults; non-empty file settings override them. `MEM0_API_KEY` supplies the Cloud or server key when `api_key` is not set in the file.
+`MEM0_MODE`, `MEM0_HOST`, `MEM0_USER_ID`, `MEM0_AGENT_ID`, and `MEM0_AUTO_SYNC` provide environment defaults; non-empty file settings override them. `MEM0_API_KEY` supplies the Cloud or server key when `api_key` is not set in the file.
 
 An explicit `user_id` other than `hermes-user` takes precedence over a gateway's native user ID. Searches use that user identity across sessions; writes attach `agent_id` and `metadata.channel`.
 
@@ -89,7 +90,7 @@ Recall waits up to three seconds for memories relevant to the current message. I
 
 After a turn, a background worker sends the user message and assistant response for extraction. Each message is truncated to **450 characters by default in every mode**, preferring a sentence boundary. Increase `sync_max_chars` to suit your model's context limit. Explicit `mem0_add` calls store their supplied text verbatim.
 
-Capture is best effort: if the previous sync remains busy after a five-second wait, the new turn is skipped. There is no durable queue. Five consecutive backend failures pause calls for two minutes before retrying.
+Capture is best effort: if the previous sync remains busy after a five-second wait, the new turn is skipped. There is no durable queue. Five consecutive backend failures pause calls for two minutes before retrying. An HTTP 4xx the server answers on purpose (other than 408 and 429, which are retryable) does not count: the server is up, so a refused request cannot pause recall.
 
 Graceful shutdown waits for active recall and capture workers before closing the backend, including at Python process exit. Backend network timeouts still apply: self-hosted HTTP capture has a 120-second read timeout and a 30-second connection timeout; other self-hosted HTTP operations use 30 seconds. Forced termination, including Hermes' 30-second exit watchdog, can still interrupt pending writes.
 
