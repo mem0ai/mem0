@@ -134,12 +134,13 @@ describe("Memory - reset()", () => {
   });
 });
 
+const mockQuery = jest.fn().mockResolvedValue({ rows: [] });
 const mockClients: { end: jest.Mock; query: jest.Mock }[] = [];
 jest.mock("pg", () => ({
   Client: jest.fn().mockImplementation(() => {
     const client = {
       connect: jest.fn(),
-      query: jest.fn().mockResolvedValue({ rows: [] }),
+      query: jest.fn(mockQuery),
       end: jest.fn(),
     };
     mockClients.push(client);
@@ -149,8 +150,12 @@ jest.mock("pg", () => ({
 }));
 
 describe("Memory - store lifecycle", () => {
-  test("reset closes both pgvector clients and close preserves the new collection", async () => {
-    const mem = createMemory({
+  beforeEach(() => {
+    mockClients.length = 0;
+  });
+
+  function createPgMemory() {
+    return createMemory({
       disableHistory: true,
       vectorStore: {
         provider: "pgvector",
@@ -161,6 +166,25 @@ describe("Memory - store lifecycle", () => {
         },
       },
     });
+  }
+
+  test("a failed setup query releases the connected client before retry", async () => {
+    mockQuery.mockRejectedValueOnce(new Error("extension creation denied"));
+    const mem = createPgMemory();
+    await mem["_initPromise"];
+    expect(mockClients).toHaveLength(1);
+    expect(mockClients[0].end).toHaveBeenCalledTimes(1);
+
+    await mem.history("retry");
+    expect(mockClients).toHaveLength(2);
+    expect(mockClients[1].end).not.toHaveBeenCalled();
+    await mem.close();
+    expect(mockClients[0].end).toHaveBeenCalledTimes(1);
+    expect(mockClients[1].end).toHaveBeenCalledTimes(1);
+  });
+
+  test("reset closes both pgvector clients and close preserves the new collection", async () => {
+    const mem = createPgMemory();
     await mem.history("first");
     await mem["getEntityStore"]();
     expect(mockClients).toHaveLength(2);

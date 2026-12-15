@@ -279,7 +279,7 @@ export class Memory {
       }
     }
 
-    this.vectorStore = VectorStoreFactory.create(
+    const store = VectorStoreFactory.create(
       this.config.vectorStore.provider,
       this.config.vectorStore.config,
     );
@@ -288,7 +288,21 @@ export class Memory {
     // (e.g. Qdrant). Explicitly await it here to guarantee the backing
     // store (collections, tables, etc.) is ready before any public method
     // attempts to read or write.
-    await this.vectorStore.initialize();
+    try {
+      await store.initialize();
+    } catch (error) {
+      // Setup can fail after connecting. Release this attempt before a retry.
+      try {
+        await store.close?.();
+      } catch (closeError) {
+        console.error(
+          "Failed to close uninitialized vector store:",
+          closeError,
+        );
+      }
+      throw error;
+    }
+    this.vectorStore = store;
 
     await this._initializeTelemetry();
   }
