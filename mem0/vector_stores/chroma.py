@@ -338,8 +338,12 @@ class ChromaDB(VectorStoreBase):
                     if combined is not None:
                         clauses.append(combined)
                 elif key == "$or":
-                    sub_clauses = [c for cond in value if (c := translate(cond, negated=negated)) is not None]
-                    combined = combine(sub_clauses, "$and" if negated else "$or")
+                    sub_clauses = [translate(cond, negated=negated) for cond in value]
+                    if not negated and any(c is None for c in sub_clauses):
+                        # A branch with no constraint (only wildcards) matches every record,
+                        # so the whole $or does too; dropping that branch would narrow the filter.
+                        continue
+                    combined = combine([c for c in sub_clauses if c is not None], "$and" if negated else "$or")
                     if combined is not None:
                         clauses.append(combined)
                 elif key == "$not":

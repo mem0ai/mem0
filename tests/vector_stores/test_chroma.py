@@ -477,3 +477,11 @@ def test_generate_where_clause_not_with_nested_logical_operators():
     assert ChromaDB._generate_where_clause({"$not": [{"age": {"gte": 18, "lte": 65}}]}) == {
         "$or": [{"age": {"$lt": 18}}, {"age": {"$gt": 65}}]
     }
+
+
+def test_generate_where_clause_or_with_wildcard_branch():
+    """An $or containing a wildcard-only branch must not narrow the filter to the other branches."""
+    assert ChromaDB._generate_where_clause({"user_id": "alice", "$or": [{"agent_id": "*"}, {"category": "work"}]}) == {
+        "user_id": {"$eq": "alice"}
+    }
+    assert ChromaDB._generate_where_clause({"$or": [{"agent_id": "*"}, {"category": "work"}]}) is None
