@@ -1,0 +1,89 @@
+---
+title: "Inference.net as LLM Provider"
+sidebarTitle: "Inference.net"
+description: "Configure Inference.net as an OpenAI-compatible LLM provider in Mem0 for Python and TypeScript."
+---
+
+[Inference.net](https://inference.net) provides an OpenAI-compatible serverless inference API for open-weight and frontier models. Create an API key on the [Inference.net API Keys page](https://inference.net/dashboard/api-keys/) and browse current model IDs in the [Inference.net model catalog](https://inference.net/models/).
+
+Because Inference.net implements the OpenAI Chat Completions API, you can use Mem0's `openai` provider with `https://api.inference.net/v1` as the base URL.
+
+<Note>
+  Mem0 uses `OPENAI_API_KEY` for its default OpenAI embedder unless you configure a different embedder. Passing your Inference.net key via `api_key` (Python) or `apiKey` (TypeScript) in the `llm` config keeps your LLM and embedding keys separate. Also ensure `OPENROUTER_API_KEY` is unset in Python when using `provider: "openai"` with a custom `openai_base_url`.
+</Note>
+
+## Usage
+
+<CodeGroup>
+```python Python
+import os
+from mem0 import Memory
+
+os.environ["OPENAI_API_KEY"] = "your-openai-api-key"  # used for default embedding model
+os.environ["INFERENCE_API_KEY"] = "your-inference-net-api-key"
+
+config = {
+    "llm": {
+        "provider": "openai",
+        "config": {
+            "model": "deepseek-v4.1-flash",
+            "api_key": os.environ["INFERENCE_API_KEY"],
+            "openai_base_url": "https://api.inference.net/v1",
+            "temperature": 0.2,
+            "max_tokens": 2000,
+        },
+    }
+}
+
+m = Memory.from_config(config)
+messages = [
+    {"role": "user", "content": "I'm planning to watch a movie tonight. Any recommendations?"},
+    {"role": "assistant", "content": "How about thriller movies? They can be quite engaging."},
+    {"role": "user", "content": "I'm not a big fan of thriller movies, but I love sci-fi movies."},
+    {"role": "assistant", "content": "Got it! I'll avoid thriller recommendations and suggest sci-fi movies instead."},
+]
+m.add(messages, user_id="alice", metadata={"category": "movies"})
+```
+
+```typescript TypeScript
+import { Memory } from "mem0ai/oss";
+
+const config = {
+  llm: {
+    provider: "openai",
+    config: {
+      model: "deepseek-v4.1-flash",
+      apiKey: process.env.INFERENCE_API_KEY || "",
+      baseURL: "https://api.inference.net/v1",
+    },
+  },
+};
+
+const memory = new Memory(config);
+const messages = [
+  { role: "user", content: "I'm planning to watch a movie tonight. Any recommendations?" },
+  { role: "assistant", content: "How about thriller movies? They can be quite engaging." },
+  { role: "user", content: "I'm not a big fan of thriller movies, but I love sci-fi movies." },
+  { role: "assistant", content: "Got it! I'll avoid thriller recommendations and suggest sci-fi movies instead." },
+];
+await memory.add(messages, { userId: "alice", metadata: { category: "movies" } });
+```
+</CodeGroup>
+
+## Example Models
+
+| Model ID | Use Case |
+| --- | --- |
+| `deepseek-v4.1-flash` | Fast general-purpose memory extraction and chat |
+| `moonshotai/kimi-k3` | Long-context reasoning and agent workflows |
+| `glm-5.3` | Multilingual and coding workflows |
+
+See the [Inference.net model catalog](https://inference.net/models/) for the full list of active model IDs and context windows, or review the [Inference.net documentation](https://inference.net/docs/) for API details.
+
+## US-Only Routing
+
+For workloads that require US-only routing on supported models, use `https://us.api.inference.net/v1` as `openai_base_url` (Python) or `baseURL` (TypeScript).
+
+## Config
+
+All available parameters for the `openai` LLM config are documented in [Master List of All Params in Config](../config).

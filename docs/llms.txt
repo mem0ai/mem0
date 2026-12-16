@@ -479,6 +479,7 @@ Everything below is OSS-only provider configuration. Skip this entire section wh
 - [LM Studio](https://docs.mem0.ai/components/llms/models/lmstudio) [OSS]: Use when the LLM is served from LM Studio.
 - [LiteLLM](https://docs.mem0.ai/components/llms/models/litellm) [OSS]: Use when multiplexing many providers behind LiteLLM.
 - [vLLM](https://docs.mem0.ai/components/llms/models/vllm) [OSS]: Use when self-hosting inference with vLLM.
+- [Inference.net](https://docs.mem0.ai/components/llms/models/inference) [OSS]: Use when the extraction LLM runs on Inference.net's OpenAI-compatible API.
 - [LangChain LLM](https://docs.mem0.ai/components/llms/models/langchain) [OSS]: Use when the LLM is wrapped behind a LangChain adapter.
 
 ### Embedding Providers [OSS]
