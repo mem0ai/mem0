@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from mem0_cli.config import (
     Mem0Config,
     get_nested_value,
@@ -116,12 +118,94 @@ class TestConfig:
         assert loaded.defaults.user_id == ""
         assert loaded.defaults.agent_id == ""
 
+    def test_corrupt_config_file_recovers_with_defaults(self, isolate_config):
+        """A truncated/corrupt config.json must not crash every command.
+
+        The telemetry subprocess and save_config both rewrite config.json;
+        an interrupted or concurrent write can leave invalid JSON behind.
+        load_config should quarantine the file and fall back to defaults.
+        """
+        from mem0_cli.config import CONFIG_DIR, CONFIG_FILE, ensure_config_dir
+
+        ensure_config_dir()
+        CONFIG_FILE.write_text("{")  # what a mid-write kill leaves behind
+
+        loaded = load_config()  # must not raise
+        assert loaded.platform.api_key == ""
+        assert loaded.platform.base_url == "https://api.mem0.ai"
+
+        # The corrupt file is preserved for inspection, not deleted.
+        backups = list(CONFIG_DIR.glob("config.json.corrupt-*"))
+        assert len(backups) == 1
+        assert backups[0].read_text() == "{"
+        assert not CONFIG_FILE.exists() or CONFIG_FILE.read_text() != "{"
+
     def test_default_config_has_empty_defaults(self):
         config = Mem0Config()
         assert config.defaults.user_id == ""
         assert config.defaults.agent_id == ""
         assert config.defaults.app_id == ""
         assert config.defaults.run_id == ""
+
+
+class TestAtomicWriteJson:
+    def test_atomic_write_json_roundtrip(self, tmp_path):
+        import json
+
+        from mem0_cli.config import atomic_write_json
+
+        target = tmp_path / "config.json"
+        atomic_write_json(target, {"a": 1})
+        assert json.loads(target.read_text()) == {"a": 1}
+
+    def test_interrupted_write_leaves_previous_file_intact(self, tmp_path):
+        """A crash mid-dump must not corrupt the existing file (no tmp leftovers)."""
+        import json
+
+        from mem0_cli.config import atomic_write_json
+
+        target = tmp_path / "config.json"
+        target.write_text('{"previous": true}')
+
+        def dying_dump(obj, f, **kw):
+            f.write("{")  # partial content, as a mid-write kill would leave
+            raise RuntimeError("simulated crash mid-write")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(json, "dump", dying_dump)
+            with pytest.raises(RuntimeError):
+                atomic_write_json(target, {"a": 1})
+
+        assert json.loads(target.read_text()) == {"previous": True}
+        assert not list(tmp_path.glob("*.tmp"))  # temp file cleaned up
+
+    def test_cache_email_failure_preserves_config(self, isolate_config):
+        """If the telemetry subprocess dies mid-write, the config must survive."""
+        import json
+
+        from mem0_cli.config import CONFIG_FILE, ensure_config_dir
+        from mem0_cli.telemetry_sender import _cache_email
+
+        ensure_config_dir()
+        CONFIG_FILE.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "platform": {"api_key": "m0-real-key", "base_url": "https://api.mem0.ai"},
+                }
+            )
+        )
+
+        def dying_dump(obj, f, **kw):
+            f.write("{")
+            raise RuntimeError("simulated crash mid-write")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(json, "dump", dying_dump)
+            _cache_email(str(CONFIG_FILE), "user@example.com")  # swallows the error
+
+        cfg = json.loads(CONFIG_FILE.read_text())
+        assert cfg["platform"]["api_key"] == "m0-real-key"
 
 
 class TestNestedAccess:
