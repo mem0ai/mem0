@@ -306,7 +306,7 @@ pip install fastembed
 </Tabs>
 
 <Tip>
-The ADD-only model means memories accumulate over time. When information changes, the new fact is stored alongside the old one. Retrieval handles ranking: the most relevant, current information surfaces first.
+With `Memory.add(..., infer=True)`, a revised document can add new facts while older facts remain searchable. Even an explicit retirement statement leaves the prior memory in place. Use `update()` or `delete()` by memory ID when a revision must remove older text from search. See [replacing a document's memories](/core-concepts/memory-operations/add#replace-a-documents-memories) for a Python example.
 </Tip>
 
 ### 5. Update Vector Store Dependencies
