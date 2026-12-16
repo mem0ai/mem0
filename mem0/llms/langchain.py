@@ -2,6 +2,7 @@ from typing import Dict, List, Optional
 
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.llms.base import LLMBase
+from mem0.memory.utils import recover_json_from_reasoning
 
 try:
     from langchain.chat_models.base import BaseChatModel
@@ -22,22 +23,29 @@ class LangchainLLM(LLMBase):
 
         self.langchain_model = self.config.model
 
-    def _parse_response(self, response: AIMessage, tools: Optional[List[Dict]]):
+    def _parse_response(self, response: AIMessage, tools: Optional[List[Dict]], response_format=None):
         """
         Process the response based on whether tools are used or not.
 
         Args:
             response: AI Message.
             tools: The list of tools provided in the request.
+            response_format: The requested response format; gates the reasoning fallback.
 
         Returns:
             str or dict: The processed response.
         """
+        content = response.content
+
+        # A LangChain-wrapped reasoning model can surface its output in ``additional_kwargs``.
+        if isinstance(content, str):
+            content = recover_json_from_reasoning(content, response.additional_kwargs or {}, response_format)
+
         if not tools:
-            return response.content
+            return content
 
         processed_response = {
-            "content": response.content,
+            "content": content,
             "tool_calls": [],
         }
 
@@ -94,4 +102,4 @@ class LangchainLLM(LLMBase):
             langchain_model = langchain_model.bind_tools(tools=tools, tool_choice=tool_choice)
 
         response: AIMessage = langchain_model.invoke(langchain_messages, **kwargs)
-        return self._parse_response(response, tools)
+        return self._parse_response(response, tools, response_format)

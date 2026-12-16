@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -143,3 +144,39 @@ def test_missing_model():
 
     with pytest.raises(ValueError, match="`model` parameter is required"):
         LangchainLLM(config)
+
+
+def test_reasoning_fallback_recovers_from_additional_kwargs(mock_langchain_model):
+    config = BaseLlmConfig(model=mock_langchain_model, temperature=0.1, max_tokens=2000, api_key="test-api-key")
+    llm = LangchainLLM(config)
+    mock_langchain_model.invoke.return_value = Mock(
+        content="",
+        additional_kwargs={"reasoning_content": 'reasoning...\n{"memory": [{"id": "0", "text": "x"}]}'},
+    )
+
+    result = llm.generate_response(
+        [{"role": "user", "content": "hi"}],
+        response_format={"type": "json_object"},
+    )
+
+    assert json.loads(result) == {"memory": [{"id": "0", "text": "x"}]}
+
+
+def test_reasoning_fallback_reads_reasoning_field(mock_langchain_model):
+    config = BaseLlmConfig(model=mock_langchain_model, temperature=0.1, max_tokens=2000, api_key="test-api-key")
+    llm = LangchainLLM(config)
+    mock_langchain_model.invoke.return_value = Mock(content="", additional_kwargs={"reasoning": '{"r": 2}'})
+
+    result = llm.generate_response([{"role": "user", "content": "hi"}], response_format={"type": "json_object"})
+
+    assert json.loads(result) == {"r": 2}
+
+
+def test_reasoning_fallback_gated_off_without_json_format(mock_langchain_model):
+    config = BaseLlmConfig(model=mock_langchain_model, temperature=0.1, max_tokens=2000, api_key="test-api-key")
+    llm = LangchainLLM(config)
+    mock_langchain_model.invoke.return_value = Mock(
+        content="", additional_kwargs={"reasoning_content": '{"memory": []}'}
+    )
+
+    assert llm.generate_response([{"role": "user", "content": "hi"}]) == ""

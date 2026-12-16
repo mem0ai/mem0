@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Union
 
 from mem0.configs.llms.base import BaseLlmConfig
+from mem0.memory.utils import content_with_reasoning_fallback, parse_tool_calls
 
 
 class LLMBase(ABC):
@@ -180,3 +181,13 @@ class LLMBase(ABC):
         params.update(kwargs)
 
         return params
+
+    def _parse_response(self, response, tools, response_format=None):
+        """Shared OpenAI-wire response parser; providers with a different response shape
+        (anthropic, aws_bedrock, gemini, ollama, langchain) override it.
+        """
+        message = response.choices[0].message
+        content = content_with_reasoning_fallback(message, response_format)
+        if tools:
+            return {"content": content, "tool_calls": parse_tool_calls(message)}
+        return content

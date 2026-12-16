@@ -1,7 +1,8 @@
 import hashlib
+import json
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from mem0.configs.prompts import (
     AGENT_MEMORY_EXTRACTION_PROMPT,
@@ -156,6 +157,87 @@ def extract_json(text):
         else:
             json_str = text
     return json_str
+
+
+# Reasoning-field names (priority order); the name tracks the model/engine, not the provider
+# (LM Studio uses reasoning_content for DeepSeek-R1 but reasoning for gpt-oss).
+REASONING_CONTENT_FIELDS = ("reasoning_content", "reasoning")
+
+
+_JSON_DECODER = json.JSONDecoder(strict=False)  # strict=False matches main.py's json.loads(..., strict=False)
+
+
+def extract_final_json(text: str) -> Optional[str]:
+    """Return the last top-level JSON object in ``text`` as a substring, else ``None``.
+
+    Uses ``raw_decode`` rather than brace-counting so a brace inside a string can't break matching.
+    Only ``dict`` candidates are kept (the caller does ``.get("memory")``); ``<think>`` blocks are
+    stripped first.
+    """
+    if not text:
+        return None
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
+    last = None
+    idx = text.find("{")
+    while idx != -1:
+        try:
+            obj, end = _JSON_DECODER.raw_decode(text, idx)
+        except ValueError:
+            idx = text.find("{", idx + 1)
+            continue
+        if isinstance(obj, dict):
+            last = text[idx:end]
+        idx = text.find("{", end)  # skip the interior braces of the object just consumed
+    return last
+
+
+def _wants_json(response_format) -> bool:
+    """True when the caller requested a JSON response."""
+    return isinstance(response_format, dict) and response_format.get("type") in ("json_object", "json_schema")
+
+
+def get_attr_or_key(source, name):
+    """Read ``name`` from ``source`` whether it is a dict (``.get``) or an object (``getattr``)."""
+    return source.get(name) if isinstance(source, dict) else getattr(source, name, None)
+
+
+def recover_json_from_reasoning(content, source, response_format=None, fields=REASONING_CONTENT_FIELDS) -> Optional[str]:
+    """Return ``content``; if it is empty and JSON was requested, recover the answer JSON from the first
+    ``fields`` value on ``source`` (a message object or a dict) that ``extract_final_json`` parses.
+
+    ``fields`` defaults to the OpenAI-compatible names; Ollama passes ``("thinking",)``. Inert when the
+    field is absent, so callers that did not request JSON keep their content untouched.
+    """
+    if content or not _wants_json(response_format):
+        return content
+    for name in fields:
+        raw = get_attr_or_key(source, name)
+        if not isinstance(raw, str) or not raw:  # skip absent / object-valued (e.g. OpenRouter)
+            continue
+        recovered = extract_final_json(raw)
+        if recovered is not None:
+            return recovered
+    return content
+
+
+def content_with_reasoning_fallback(message, response_format=None) -> Optional[str]:
+    """OpenAI-wire entry point for ``recover_json_from_reasoning`` (reads the message's
+    ``reasoning_content``/``reasoning`` attributes)."""
+    return recover_json_from_reasoning(message.content, message, response_format)
+
+
+def parse_tool_calls(message) -> list:
+    """Normalize an OpenAI-compatible message's ``tool_calls`` into mem0's ``{"name", "arguments"}`` shape.
+
+    ``arguments`` is JSON-parsed (via ``extract_json``); empty or ``None`` ``tool_calls`` -> ``[]``.
+    """
+    return [
+        {
+            "name": tool_call.function.name,
+            "arguments": json.loads(extract_json(tool_call.function.arguments)),
+        }
+        for tool_call in (message.tool_calls or [])
+    ]
 
 
 def get_image_description(image_obj, llm, vision_details):

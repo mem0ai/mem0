@@ -1,3 +1,4 @@
+import json
 import os
 from unittest.mock import Mock, patch
 
@@ -7,6 +8,7 @@ import pytest
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.configs.llms.openai import OpenAIConfig
 from mem0.llms.openai import OpenAILLM
+from mem0.memory.utils import remove_code_blocks
 
 
 @pytest.fixture
@@ -60,6 +62,66 @@ def test_generate_response_without_tools(mock_openai_client):
         model="gpt-4.1-nano-2025-04-14", messages=messages, temperature=0.7, max_tokens=100, top_p=1.0
     )
     assert response == "I'm doing well, thank you for asking!"
+
+
+def test_reasoning_content_fallback_when_content_empty(mock_openai_client):
+    config = OpenAIConfig(model="deepseek-reasoner", temperature=0.1, max_tokens=2000, top_p=0.1)
+    llm = OpenAILLM(config)
+
+    message = Mock()
+    message.content = ""
+    message.tool_calls = None
+    # Set explicitly: a bare Mock would auto-create this attribute.
+    message.reasoning_content = (
+        "Let me reason about the user. They mention loving the Alps.\n"
+        '{"memory": [{"id": "0", "text": "Loves hiking in the Alps"}]}'
+    )
+    mock_response = Mock()
+    mock_response.choices = [Mock(message=message)]
+    mock_openai_client.chat.completions.create.return_value = mock_response
+
+    response = llm.generate_response(
+        [{"role": "user", "content": "I love hiking in the Alps."}],
+        response_format={"type": "json_object"},
+    )
+
+    assert json.loads(remove_code_blocks(response)) == {"memory": [{"id": "0", "text": "Loves hiking in the Alps"}]}
+
+
+def test_reasoning_fallback_gated_off_for_tools_without_json_format(mock_openai_client):
+    # No json_object requested, so a stray JSON object in reasoning must not be scraped into content.
+    config = OpenAIConfig(model="deepseek-reasoner", temperature=0.1, max_tokens=2000, top_p=0.1)
+    llm = OpenAILLM(config)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "add_memory",
+                "description": "Add a memory",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"data": {"type": "string"}},
+                    "required": ["data"],
+                },
+            },
+        }
+    ]
+
+    message = Mock()
+    message.content = ""
+    message.reasoning_content = 'reasoning...\n{"memory": [{"id": "0", "text": "x"}]}'
+    tool_call = Mock()
+    tool_call.function.name = "add_memory"
+    tool_call.function.arguments = '{"data": "x"}'
+    message.tool_calls = [tool_call]
+    mock_response = Mock()
+    mock_response.choices = [Mock(message=message)]
+    mock_openai_client.chat.completions.create.return_value = mock_response
+
+    response = llm.generate_response([{"role": "user", "content": "hi"}], tools=tools)
+
+    assert response["content"] == ""
+    assert response["tool_calls"] == [{"name": "add_memory", "arguments": {"data": "x"}}]
 
 
 def test_generate_response_with_tools(mock_openai_client):

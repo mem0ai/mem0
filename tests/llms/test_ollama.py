@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock, patch
 
 import pytest
@@ -140,3 +141,31 @@ def test_parse_response_with_tools_object_style(mock_ollama_client):
     result = llm._parse_response(mock_response, tools)
 
     assert result["tool_calls"] == [{"name": "extract", "arguments": {"entities": ["Alice"]}}]
+
+
+def test_reasoning_thinking_fallback_when_content_empty(mock_ollama_client):
+    config = OllamaConfig(model="deepseek-r1", temperature=0.1, max_tokens=2000, top_p=1.0)
+    llm = OllamaLLM(config)
+    mock_ollama_client.chat.return_value = {
+        "message": {
+            "content": "",
+            "thinking": 'Let me reason about the user.\n{"memory": [{"id": "0", "text": "Loves hiking"}]}',
+        }
+    }
+
+    result = llm.generate_response(
+        [{"role": "user", "content": "I love hiking."}],
+        response_format={"type": "json_object"},
+    )
+
+    assert json.loads(result) == {"memory": [{"id": "0", "text": "Loves hiking"}]}
+
+
+def test_reasoning_thinking_fallback_gated_off_without_json_format(mock_ollama_client):
+    config = OllamaConfig(model="deepseek-r1", temperature=0.1, max_tokens=2000, top_p=1.0)
+    llm = OllamaLLM(config)
+    mock_ollama_client.chat.return_value = {"message": {"content": "", "thinking": '{"memory": []}'}}
+
+    result = llm.generate_response([{"role": "user", "content": "hi"}])
+
+    assert result == ""
