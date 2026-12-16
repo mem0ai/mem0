@@ -19,9 +19,6 @@ config = {
         "config": {
             "collection_name": "test",
             "path": "db",
-            # Optional: ChromaDB Cloud configuration
-            # "api_key": "your-chroma-cloud-api-key",
-            # "tenant": "your-chroma-cloud-tenant-id",
         }
     }
 }
@@ -70,6 +67,27 @@ await memory.add(messages, { userId: "alice", metadata: { category: "movies" } }
 The Node.js SDK uses the `chromadb` v3 client, which talks to a Chroma server over HTTP (local server or ChromaDB Cloud). Install it with `npm install chromadb`. Mem0 supplies the embeddings, so the collection is created without an embedding function.
 </Note>
 
+### Chroma Cloud from Python
+
+For Chroma Cloud, use `api_key` and `tenant` in place of the local `path` or server `host` and `port`. The Python SDK connects to the Cloud database named `mem0`.
+
+```python Python
+from mem0 import Memory
+
+config = {
+    "vector_store": {
+        "provider": "chroma",
+        "config": {
+            "collection_name": "test",
+            "api_key": "your-chroma-cloud-api-key",
+            "tenant": "your-chroma-cloud-tenant-id",
+        },
+    }
+}
+
+memory = Memory.from_config(config)
+```
+
 ### Config
 
 Here are the parameters available for configuring Chroma:
@@ -80,7 +98,7 @@ Here are the parameters available for configuring Chroma:
 | --- | --- | --- |
 | `collection_name` | The name of the collection | `mem0` |
 | `client` | Custom client for Chroma | `None` |
-| `path` | Path for the Chroma database | `db` |
+| `path` | Path for an on-disk Chroma database | `None` |
 | `host` | The host where the Chroma server is running | `None` |
 | `port` | The port where the Chroma server is running | `None` |
 | `api_key` | ChromaDB Cloud API key (for cloud usage) | `None` |
