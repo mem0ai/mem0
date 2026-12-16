@@ -164,7 +164,7 @@ OpenClaw treats memory plugins as an exclusive slot. Installing the plugin alone
 
 ### Open-Source Mode (Self-hosted)
 
-No Mem0 key is needed. Defaults use OpenAI (`gpt-5-mini` for LLM, `text-embedding-3-small` for embeddings), so `OPENAI_API_KEY` is required. For a fully local setup, use Ollama for both.
+No Mem0 key is needed. Defaults use OpenAI (`gpt-6-luna` for LLM, `text-embedding-3-small` for embeddings), so `OPENAI_API_KEY` is required. For a fully local setup, use Ollama for both.
 
 #### Option 1: Interactive Wizard (Recommended)
 
@@ -178,7 +178,7 @@ The wizard walks you through:
 
 <Steps>
   <Step title="LLM provider">
-    Choose OpenAI (`gpt-5-mini`), Ollama (`llama3.1:8b`, fully local), or Anthropic (`claude-sonnet-4-5-20250514`). Provide an API key or base URL as needed.
+    Choose OpenAI (`gpt-6-luna`), Ollama (`llama3.1:8b`, fully local), or Anthropic (`claude-sonnet-4-5-20250514`). Provide an API key or base URL as needed.
   </Step>
   <Step title="Embedding provider">
     Choose OpenAI (`text-embedding-3-small`) or Ollama (`nomic-embed-text`, local). If the same provider was chosen for LLM, the API key and URL are reused automatically.
@@ -276,7 +276,7 @@ To customize providers:
           "oss": {
             "embedder": { "provider": "openai", "config": { "model": "text-embedding-3-small" } },
             "vectorStore": { "provider": "qdrant", "config": { "url": "http://localhost:6333" } },
-            "llm": { "provider": "openai", "config": { "model": "gpt-5-mini" } }
+            "llm": { "provider": "openai", "config": { "model": "gpt-6-luna" } }
           }
         }
       }
@@ -372,7 +372,7 @@ openclaw mem0 status --json
 | `oss.historyDbPath` | `string` | N/A | SQLite path for memory edit history |
 | `oss.disableHistory` | `boolean` | `false` | Disable memory edit history tracking |
 
-Everything inside `oss` is optional: defaults use OpenAI embeddings (`text-embedding-3-small`), in-memory vector store, and OpenAI LLM (`gpt-5-mini`).
+Everything inside `oss` is optional: defaults use OpenAI embeddings (`text-embedding-3-small`), in-memory vector store, and OpenAI LLM (`gpt-6-luna`).
 
 ## Plugin Management
 
