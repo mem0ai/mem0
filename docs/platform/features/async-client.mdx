@@ -170,7 +170,9 @@ await client.reset()
 ```
 
 ```javascript JavaScript
-await client.reset();
+// The JavaScript client has no reset(); deleteUsers() with no arguments
+// deletes every user, agent, app and run, which is what reset() does in Python.
+await client.deleteUsers();
 ```
 
 </CodeGroup>

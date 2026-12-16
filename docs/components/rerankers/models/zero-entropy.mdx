@@ -73,7 +73,7 @@ const memory = new Memory({
 });
 
 const results = await memory.search("What Italian food does the user like?", {
-  filters: { userId: "alice" },
+  filters: { user_id: "alice" },
   rerank: true,
 });
 ```
