@@ -118,8 +118,26 @@ def cmd_entities_delete(
     scope_str = ", ".join(scope_parts)
 
     if dry_run:
-        print_info(console, f"Would delete entity {scope_str} and all its memories.")
-        print_info(console, "No changes made (dry run).")
+        if output == "agent":
+            format_agent_envelope(
+                console,
+                command="entity delete",
+                data={"dry_run": True},
+                scope={
+                    k: v
+                    for k, v in {
+                        "user_id": user_id,
+                        "agent_id": agent_id,
+                        "app_id": app_id,
+                        "run_id": run_id,
+                    }.items()
+                    if v
+                }
+                or None,
+            )
+        else:
+            print_info(console, f"Would delete entity {scope_str} and all its memories.")
+            print_info(console, "No changes made (dry run).")
         return
 
     if not force:
