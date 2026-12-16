@@ -63,6 +63,12 @@ _validated_user_email: str | None = None
 # ── Telemetry helper ─────────────────────────────────────────────────────
 
 
+# Commands the root callback must not auto-fire telemetry for:
+# - init fires its own telemetry from init_cmd.run_init with full M1-M6 props.
+# - whoami is documented as "No network call" (docs/platform/cli.mdx).
+_NO_AUTO_TELEMETRY_COMMANDS = frozenset({"init", "whoami"})
+
+
 def _fire_telemetry(command_name: str, extra: dict | None = None) -> None:
     """Fire a PostHog telemetry event (non-blocking, never fails)."""
     try:
@@ -110,7 +116,7 @@ def _get_backend_and_config(
 
     from mem0_cli.backend import get_backend
     from mem0_cli.backend.platform import AuthError
-    from mem0_cli.config import load_config, save_config
+    from mem0_cli.config import load_config, update_cached_metadata
 
     config = load_config()
 
@@ -138,7 +144,7 @@ def _get_backend_and_config(
             if config.platform.user_email != email:
                 config.platform.user_email = email
                 with contextlib.suppress(Exception):
-                    save_config(config)
+                    update_cached_metadata(user_email=email, api_key=config.platform.api_key)
     except AuthError:
         print_error(
             err_console,
@@ -243,8 +249,7 @@ def main_callback(
         from mem0_cli.state import set_current_command
 
         set_current_command(ctx.invoked_subcommand)
-    if ctx.invoked_subcommand and ctx.invoked_subcommand != "init":
-        # init fires its own telemetry from init_cmd.run_init with full M1-M6 props.
+    if ctx.invoked_subcommand and ctx.invoked_subcommand not in _NO_AUTO_TELEMETRY_COMMANDS:
         _fire_telemetry(ctx.invoked_subcommand)
 
 

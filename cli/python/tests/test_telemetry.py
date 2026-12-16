@@ -78,3 +78,34 @@ def test_load_context_falls_back_to_argv(monkeypatch):
     ctx = _load_context()
 
     assert ctx["payload"]["event"] == "argv"
+
+
+def test_whoami_fires_no_telemetry(monkeypatch):
+    """`mem0 whoami` is documented as "No network call", so it must not spawn telemetry."""
+    from typer.testing import CliRunner
+
+    from mem0_cli import app as app_module
+
+    fired: list[str] = []
+    monkeypatch.setattr(app_module, "_fire_telemetry", lambda name, extra=None: fired.append(name))
+    monkeypatch.setattr("mem0_cli.commands.whoami_cmd.run_whoami", lambda: None)
+
+    result = CliRunner().invoke(app_module.app, ["whoami"])
+
+    assert result.exit_code == 0, result.output
+    assert fired == []
+
+
+def test_other_commands_still_fire_telemetry(monkeypatch):
+    from typer.testing import CliRunner
+
+    from mem0_cli import app as app_module
+
+    fired: list[str] = []
+    monkeypatch.setattr(app_module, "_fire_telemetry", lambda name, extra=None: fired.append(name))
+    monkeypatch.setattr("mem0_cli.commands.identify_cmd.run_identify", lambda name: None)
+
+    result = CliRunner().invoke(app_module.app, ["identify", "claude-code"])
+
+    assert result.exit_code == 0, result.output
+    assert fired == ["identify"]

@@ -85,8 +85,12 @@ def ensure_config_dir() -> Path:
     return CONFIG_DIR
 
 
-def load_config() -> Mem0Config:
-    """Load config from file, applying env var overrides."""
+def load_config(*, apply_env_overrides: bool = True) -> Mem0Config:
+    """Load config from file, applying env var overrides unless told not to.
+
+    Pass ``apply_env_overrides=False`` to get exactly what is on disk, e.g. before
+    writing a cache field back so transient ``MEM0_*`` env values are not persisted.
+    """
     config = Mem0Config()
 
     if CONFIG_FILE.exists():
@@ -116,6 +120,9 @@ def load_config() -> Mem0Config:
         agent_rush = data.get("agent_rush", {})
         config.agent_rush.acknowledged_at = agent_rush.get("acknowledged_at", "")
 
+    if not apply_env_overrides:
+        return config
+
     # Environment variable overrides
     env_key = os.environ.get("MEM0_API_KEY")
     if env_key:
@@ -144,8 +151,12 @@ def load_config() -> Mem0Config:
     return config
 
 
-def save_config(config: Mem0Config) -> None:
-    """Write config to disk with secure permissions."""
+def save_config(config: Mem0Config, *, sync_plugins: bool = True) -> None:
+    """Write config to disk with secure permissions.
+
+    With ``sync_plugins`` (the default) the api_key is also propagated to existing
+    Claude Code plugin and shell rc entries; cache-only writes turn this off.
+    """
     ensure_config_dir()
 
     data: dict[str, Any] = {
@@ -184,13 +195,41 @@ def save_config(config: Mem0Config) -> None:
     # EXISTING entries; never creates new ones. Best-effort: any IOError
     # in the sync is swallowed so config.json is always the authoritative
     # write, never blocked by plugin-state issues.
-    if config.platform.api_key:
+    if sync_plugins and config.platform.api_key:
         try:
             from mem0_cli.plugin_sync import sync_api_key
 
             sync_api_key(config.platform.api_key)
         except Exception:
             pass
+
+
+def update_cached_metadata(
+    *,
+    user_email: str | None = None,
+    anonymous_id: str | None = None,
+    api_key: str | None = None,
+) -> None:
+    """Persist cache-only fields (resolved email, telemetry id) and nothing else.
+
+    Reads the on-disk config without env overrides and skips the plugin/shell sync,
+    so a background cache refresh never writes ``MEM0_API_KEY`` / ``MEM0_BASE_URL``
+    (or ``--api-key`` / ``--base-url``) to disk or rewrites Claude/shell configs.
+
+    ``api_key`` is the key ``user_email`` was resolved for. If it is not the
+    on-disk key (an env var or ``--api-key`` override), the email belongs to a
+    different account, so it is not cached next to the on-disk key.
+    """
+    config = load_config(apply_env_overrides=False)
+    if user_email is not None and api_key is not None and api_key != config.platform.api_key:
+        user_email = None
+    if user_email is None and anonymous_id is None:
+        return
+    if user_email is not None:
+        config.platform.user_email = user_email
+    if anonymous_id is not None:
+        config.telemetry.anonymous_id = anonymous_id
+    save_config(config, sync_plugins=False)
 
 
 def redact_key(key: str) -> str:

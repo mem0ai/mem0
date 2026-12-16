@@ -10,7 +10,10 @@ let version =
 // Safely check for process.env in different environments
 let MEM0_TELEMETRY = true;
 try {
-  MEM0_TELEMETRY = process?.env?.MEM0_TELEMETRY === "false" ? false : true;
+  // Case-insensitive to match the OSS SDK and the Python SDK, so the documented
+  // MEM0_TELEMETRY=False works here too.
+  MEM0_TELEMETRY =
+    process?.env?.MEM0_TELEMETRY?.toLowerCase() === "false" ? false : true;
 } catch (error) {}
 const POSTHOG_API_KEY = "phc_hgJkUVJFYtmaJqrvf6CYN67TIQ8yhXAkWzUn9AMU4yX";
 const POSTHOG_HOST = "https://us.i.posthog.com/i/v0/e/";
