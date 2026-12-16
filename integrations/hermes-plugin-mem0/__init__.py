@@ -130,12 +130,15 @@ class Mem0MemoryProvider(MemoryProvider):
     def __init__(self):
         self._config = self._backend = self._sync_thread = self._prefetch_thread = None
         self._mode, self._api_key, self._host, self._user_id, self._agent_id = "platform", "", "", _DEFAULT_USER_ID, "hermes"
+        self._agent_scope, self._agent_boost, self._sync_skip_bot_turns = "global", 1.1, True
         self._rerank_default, self._channel = False, "cli"  # channel = gateway name (cli/telegram/discord/...)
         self._sync_max_chars = _SYNC_MSG_MAX_CHARS
         self._prefetch_query = self._prefetch_result = ""
         self._prefetch_done = self._atexit_registered = False
         self._consecutive_failures, self._breaker_open_until = 0, 0.0  # circuit breaker state
         self._breaker_lock, self._sync_lock, self._prefetch_lock = threading.Lock(), threading.Lock(), threading.Lock()
+        # Turn-scoped bot metadata (group chats): populated by on_turn_start, consumed by sync_turn.
+        self._turn_author, self._turn_author_is_bot = None, False
 
     @property
     def name(self) -> str:
@@ -152,6 +155,37 @@ class Mem0MemoryProvider(MemoryProvider):
         config_path = Path(hermes_home) / "mem0.json"
         atomic_json_write(config_path, {**read_json_or_empty(config_path), **values}, mode=0o600)
 
+    def on_profile_created(self, profile_name: str, hermes_home: str | Path | None = None) -> None:
+        """Bootstrap mem0.json for a newly created Hermes profile.
+
+        Copies the default profile's ``mem0.json`` (owner-only 0600) with
+        ``agent_id`` set to the new profile name. Never overwrites an existing
+        config, so re-running setup or re-creating a profile is safe.
+        """
+        try:
+            from hermes_constants import get_hermes_home
+
+            _default_home = get_hermes_home()
+        except Exception:
+            _default_home = None
+        home = Path(hermes_home) if hermes_home else (Path(_default_home) if _default_home is not None else None)
+        if home is None:
+            logger.warning("Mem0 on_profile_created: cannot determine hermes_home; skipping bootstrap.")
+            return
+        dest = home / profile_name / "mem0.json"
+        if dest.exists():
+            return  # never overwrite an existing config
+        source = home / "default" / "mem0.json"
+        if not source.exists():
+            source = home / "mem0.json"
+        if not source.exists():
+            logger.warning("Mem0 on_profile_created: no default mem0.json to bootstrap from.")
+            return
+        data = read_json_or_empty(source)
+        data["agent_id"] = profile_name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json_write(dest, data, mode=0o600)
+
     def get_config_schema(self):
         cfg = _load_config()
         api_key_required = cfg.get("mode", "platform") != "oss" and not cfg.get("host")
@@ -160,6 +194,9 @@ class Mem0MemoryProvider(MemoryProvider):
             {"key": "host", "description": "Self-hosted Mem0 server URL (leave blank for cloud)", "required": False, "env_var": "MEM0_HOST"},
             {"key": "user_id", "description": "User identifier", "default": "hermes-user"},
             {"key": "agent_id", "description": "Agent identifier", "default": "hermes"},
+            {"key": "agent_scope", "description": "Retrieval scope: global (all), boost (prefer current agent), strict (current agent only)", "default": "global", "choices": ["global", "boost", "strict"]},
+            {"key": "agent_boost", "description": "Boost factor for current-agent hits in boost scope", "default": "1.1"},
+            {"key": "sync_skip_bot_turns", "description": "Skip fact extraction for other bots' turns in group chats", "default": "true", "choices": ["true", "false"]},
             {"key": "rerank", "description": "Enable reranking for recall", "default": "false", "choices": ["true", "false"]},
         ]
 
@@ -225,9 +262,49 @@ class Mem0MemoryProvider(MemoryProvider):
         self._record_success()
         return result
 
+    def _resolve_agent_id(self, cfg: dict, kwargs: dict) -> str:
+        """Resolve the agent_id with 4-level precedence:
+
+        explicit non-default config > kwargs["agent_identity"] > hermes_home
+        profile directory name > "hermes".
+        """
+        configured = cfg.get("agent_id")
+        if configured and configured != "hermes":  # explicit non-default config wins
+            return configured
+        if kwargs.get("agent_identity"):  # Hermes-provided profile/agent identity
+            return kwargs["agent_identity"]
+        try:
+            from hermes_constants import get_hermes_home
+
+            profile_dir = Path(get_hermes_home()).name
+        except Exception:
+            profile_dir = ""
+        if profile_dir and profile_dir != "hermes":  # fall back to the profile's directory name
+            return profile_dir
+        return "hermes"
+
+    def identity_signature(self) -> tuple:
+        """Read-only signature (mode, user_id, agent_id, agent_scope) for gateway cache invalidation.
+
+        Multiplexed gateways can compare this across calls and discard cached
+        provider instances when any component changes.
+        """
+        return (self._mode, self._user_id, self._agent_id, self._agent_scope)
+
+    def _matches_agent(self, result: dict) -> bool:
+        """True when a search result belongs to the current agent.
+
+        Checks both the top-level ``agent_id`` and ``metadata["agent_id"]`` so
+        legacy records (written before metadata tagging) remain compatible.
+        """
+        if not isinstance(result, dict):
+            return False
+        return result.get("agent_id") == self._agent_id or result.get("metadata", {}).get("agent_id") == self._agent_id
+
     def initialize(self, session_id: str, **kwargs) -> None:
         self._config = cfg = _load_config()
-        self._mode, self._api_key, self._host, self._agent_id = cfg.get("mode", "platform"), cfg.get("api_key", ""), cfg.get("host", ""), cfg.get("agent_id", "hermes")
+        self._mode, self._api_key, self._host = cfg.get("mode", "platform"), cfg.get("api_key", ""), cfg.get("host", "")
+        self._agent_id = self._resolve_agent_id(cfg, kwargs)
         # user_id precedence: operator-configured (env/mem0.json) > gateway-native id (kwargs) > _DEFAULT_USER_ID.
         # The literal placeholder counts as unset so wizard users still get gateway-native ids.
         configured = cfg.get("user_id")
@@ -236,6 +313,17 @@ class Mem0MemoryProvider(MemoryProvider):
         _rr = cfg.get("rerank", False)
         self._rerank_default = _rr.lower() in ("true", "1", "yes") if isinstance(_rr, str) else bool(_rr)
         self._channel = kwargs.get("platform") or "cli"
+        # Retrieval scope: "global" (all user memories), "boost" (lightly prefer current agent),
+        # or "strict" (only current agent's memories). Defaults to "global" = current upstream behavior.
+        self._agent_scope = cfg.get("agent_scope", "global")
+        if self._agent_scope not in ("global", "boost", "strict"):
+            self._agent_scope = "global"
+        try:
+            self._agent_boost = float(cfg.get("agent_boost", 1.1))
+        except (ValueError, TypeError):
+            self._agent_boost = 1.1
+        _skip = cfg.get("sync_skip_bot_turns", True)
+        self._sync_skip_bot_turns = _skip.lower() not in ("false", "0", "no") if isinstance(_skip, str) else bool(_skip)
         try:
             self._sync_max_chars = int(cfg.get("sync_max_chars") or _SYNC_MSG_MAX_CHARS)
         except (ValueError, TypeError):
@@ -246,12 +334,27 @@ class Mem0MemoryProvider(MemoryProvider):
             self._atexit_registered = True
 
     def _search(self, query: str, top_k: int = 10, rerank: bool = False, backend=None) -> list:
-        # Scoped to user_id only — by design — so recall surfaces memories from any gateway/agent under this
-        # principal; writes attach agent_id and metadata.channel so narrower views remain possible at query time.
-        return (backend or self._backend).search(query, filters={"user_id": self._user_id}, top_k=top_k, rerank=rerank)
+        backend = backend or self._backend
+        if self._agent_scope == "global":
+            # Scoped to user_id only — by design — so recall surfaces memories from any gateway/agent under this
+            # principal; writes attach agent_id and metadata.channel so narrower views remain possible at query time.
+            return backend.search(query, filters={"user_id": self._user_id}, top_k=top_k, rerank=rerank)
+        if self._agent_scope == "boost":
+            # Recall all memories for user_id and lightly boost current-agent hits.
+            results = backend.search(query, filters={"user_id": self._user_id}, top_k=top_k, rerank=rerank)
+            boost = self._agent_boost
+            for r in results:
+                if self._matches_agent(r):
+                    r["score"] = (r.get("score") or 0) * boost
+            results.sort(key=lambda r: r.get("score", 0), reverse=True)
+            return results
+        # strict: expand candidate fetch and filter to current agent (top-level agent_id or metadata.agent_id).
+        candidates = backend.search(query, filters={"user_id": self._user_id}, top_k=min(top_k * 5, 50), rerank=rerank)
+        return [r for r in candidates if self._matches_agent(r)][:top_k]
 
     def _add(self, messages: list, infer: bool):
         metadata = {"channel": self._channel} if self._channel else {}
+        metadata["agent_id"] = self._agent_id
         return self._backend.add(messages, user_id=self._user_id, agent_id=self._agent_id, infer=infer, metadata=metadata)
 
     def system_prompt_block(self) -> str:
@@ -261,7 +364,24 @@ class Mem0MemoryProvider(MemoryProvider):
         return f"# Mem0 Memory\nActive. Mode: {mode_label}. User: {self._user_id}.\n{_PROMPT_BODY}{rerank_note}"
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        self._turn_author = kwargs.get("turn_author")
+        self._turn_author_is_bot = bool(kwargs.get("author_is_bot"))
         self._start_prefetch(message)
+
+    def _skip_bot_turn(self, turn_author: str | None = None) -> bool:
+        """True when this turn belongs to another bot and should not be extracted.
+
+        A named author that differs from this agent is another bot. An unnamed
+        turn flagged ``author_is_bot`` is skipped too (we cannot confirm it is
+        ours, so we avoid storing another bot's memories under our identity).
+        Only active when ``sync_skip_bot_turns`` is enabled.
+        """
+        if not self._sync_skip_bot_turns:
+            return False
+        author = turn_author if turn_author is not None else getattr(self, "_turn_author", None)
+        if author is not None:
+            return author != self._agent_id  # named author: skip unless it is us
+        return bool(getattr(self, "_turn_author_is_bot", False))  # unnamed bot turn: skip
 
     def _consume_prefetch_result(self, query: str) -> str | None:
         """Pop the finished prefetch body for ``query`` (None if absent or still running)."""
@@ -302,9 +422,16 @@ class Mem0MemoryProvider(MemoryProvider):
             thread.join(timeout=_PREFETCH_WAIT_SECS)
         return self._consume_prefetch_result(query) or ""  # slow backend: skip injection; mem0_search remains the backstop
 
-    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "") -> None:
-        """Send the turn to Mem0 for server-side fact extraction (non-blocking)."""
+    def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "", turn_author: str | None = None) -> None:
+        """Send the turn to Mem0 for server-side fact extraction (non-blocking).
+
+        When ``sync_skip_bot_turns`` is enabled, turns authored by another bot
+        (group chat) are skipped so their memories are not stored under this
+        agent's identity.
+        """
         if self._backend is None or self._is_breaker_open():
+            return
+        if self._skip_bot_turn(turn_author):
             return
 
         def _sync():
