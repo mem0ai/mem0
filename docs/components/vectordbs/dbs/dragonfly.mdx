@@ -1,0 +1,65 @@
+---
+title: "Dragonfly"
+description: "Use Dragonfly as a vector database in Mem0 through the Redis provider."
+---
+[Dragonfly](https://www.dragonflydb.io/) is a Redis-compatible in-memory data store with built-in search and vector commands. The source is on [GitHub](https://github.com/dragonflydb/dragonfly). Mem0 has no separate Dragonfly provider. Set `provider` to `redis` and point `redis_url` at a Dragonfly server.
+
+### Installation
+```bash
+pip install "mem0ai[vector-stores]"
+```
+
+Dragonfly using Docker (see the [Dragonfly docs](https://www.dragonflydb.io/docs) for other ways to run it):
+```bash
+docker run -d --name dragonfly -p 6379:6379 --ulimit memlock=-1 docker.dragonflydb.io/dragonflydb/dragonfly
+```
+
+<Note>
+Start Dragonfly without `--cache_mode=true`. Cache mode evicts keys when memory runs low, and Mem0 would lose stored memories along with them.
+</Note>
+
+### Usage
+
+```python Python
+import os
+from mem0 import Memory
+
+os.environ["OPENAI_API_KEY"] = "sk-xx"
+
+config = {
+    "vector_store": {
+        "provider": "redis",
+        "config": {
+            "collection_name": "mem0",
+            "embedding_model_dims": 1536,
+            "redis_url": "redis://localhost:6379"
+        }
+    },
+    "version": "v1.1"
+}
+
+m = Memory.from_config(config)
+messages = [
+    {"role": "user", "content": "I'm planning to watch a movie tonight. Any recommendations?"},
+    {"role": "assistant", "content": "How about thriller movies? They can be quite engaging."},
+    {"role": "user", "content": "I’m not a big fan of thriller movies but I love sci-fi movies."},
+    {"role": "assistant", "content": "Got it! I'll avoid thriller recommendations and suggest sci-fi movies in the future."}
+]
+m.add(messages, user_id="alice", metadata={"category": "movies"})
+```
+
+### Config
+
+Dragonfly takes the same parameters as the [Redis](/components/vectordbs/dbs/redis#config) config.
+
+| Parameter | Description | Default Value |
+| --- | --- | --- |
+| `collection_name` | The name of the collection to store the vectors | `mem0` |
+| `embedding_model_dims` | Dimensions of the embedding model | `1536` |
+| `redis_url` | The URL of the Dragonfly server | `None` |
+
+### Tested configuration
+
+Checked with `mem0ai` 2.2.1, `redis` 5.3.1, `redisvl` 0.26.0 and Dragonfly v2.1. Every method of the Redis vector store (insert, get, vector search with filters, keyword search, list, update, delete, and the index calls) returned the same results as Redis Stack, and `Memory` add, search, get, update, delete and delete_all worked against Dragonfly. The checks ran without authentication or TLS and used made-up embeddings. The TypeScript SDK, Dragonfly clusters and replication were not tested.
+
+For more on Dragonfly, see the [website](https://www.dragonflydb.io/) and the [GitHub repository](https://github.com/dragonflydb/dragonfly).
