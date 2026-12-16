@@ -1,4 +1,3 @@
-# Copyright (c) 2026, Oracle and/or its affiliates.
 """Pydantic configuration for the Oracle AI Vector Search integration."""
 
 import re

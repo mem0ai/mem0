@@ -45,7 +45,3 @@ The `mem0-integrate` and `mem0-test-integration` skills are designed to run in s
 - [Claude Code integration](https://docs.mem0.ai/integrations/claude-code)
 - [Mem0 Platform Dashboard](https://app.mem0.ai)
 - [Mem0 Documentation](https://docs.mem0.ai)
-
-## License
-
-Apache-2.0

@@ -9,7 +9,6 @@
   },
   "homepage": "https://docs.mem0.ai/integrations",
   "repository": "https://github.com/mem0ai/mem0",
-  "license": "Apache-2.0",
   "keywords": [
     "memory",
     "coding-agents",

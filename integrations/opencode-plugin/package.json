@@ -14,7 +14,6 @@
   "publishConfig": {
     "access": "public"
   },
-  "license": "Apache-2.0",
   "keywords": [
     "opencode",
     "opencode-plugin",
@@ -31,7 +30,6 @@
   "files": [
     "dist",
     "index.d.ts",
-    "LICENSE",
     "opencode-skills"
   ],
   "scripts": {

@@ -40,9 +40,9 @@ A repository ruleset named `Main Branch Rule`, id `11813754`. It enforces squash
 | Context | Posted by | Why |
 |---------|-----------|-----|
 | `CI Gate` | `ci-gate.yml` | Aggregates every package pipeline |
-| `license/cla` | CLA Assistant | Proves the CLA is signed, not merely requested |
+| CLA check | CLA Assistant | Proves the CLA is signed, not merely requested |
 
-Editing the ruleset requires repo **admin**. `maintain` is not enough, and the API returns 404 rather than 403 in that case. Until `license/cla` is required, the claim in `CONTRIBUTING.md` that unsigned PRs are blocked from merging holds by convention only.
+Editing the ruleset requires repo **admin**. `maintain` is not enough, and the API returns 404 rather than 403 in that case. Until the CLA check is required, the claim in `CONTRIBUTING.md` that unsigned PRs are blocked from merging holds by convention only.
 
 Requiring `CI Gate` also means fork PRs from first-time contributors cannot merge until a maintainer approves the workflow run. Those sit at `action_required`, which is intended behavior.
 

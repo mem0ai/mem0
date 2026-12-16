@@ -325,7 +325,3 @@ node dist/index.js --help
 ## Documentation
 
 Full documentation is available at [docs.mem0.ai/platform/cli](https://docs.mem0.ai/platform/cli).
-
-## License
-
-Apache-2.0

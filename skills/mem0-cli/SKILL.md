@@ -9,7 +9,6 @@ description: >
   like --user-id, --output, --json, --agent, or describes bash/zsh/terminal/shell usage.
   DO NOT TRIGGER when: user asks about programmatic SDK integration in Python/TS
   code (use mem0 skill), or Vercel AI SDK provider (use mem0-vercel-ai-sdk skill).
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "1.2.0"

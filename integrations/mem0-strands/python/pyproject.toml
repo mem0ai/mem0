@@ -8,7 +8,6 @@ version = "0.1.1"
 description = "Persistent long-term memory for Strands agents, backed by Mem0."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "Apache-2.0"
 authors = [
     {name = "Mem0", email = "founders@mem0.ai"}
 ]
@@ -16,7 +15,6 @@ keywords = ["strands", "strands-agents", "agents", "ai", "memory", "mem0", "vect
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

@@ -5,7 +5,6 @@
   "keywords": ["memory", "coding-agents", "continual-learning", "token-efficiency"],
   "author": { "name": "Mem0", "email": "support@mem0.ai" },
   "homepage": "https://docs.mem0.ai/integrations/kimi",
-  "license": "Apache-2.0",
   "interface": {
     "displayName": "Mem0",
     "shortDescription": "Cross-session memory for Kimi Code"

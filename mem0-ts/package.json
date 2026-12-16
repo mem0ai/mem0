@@ -83,7 +83,6 @@
     "ai"
   ],
   "author": "Deshraj Yadav",
-  "license": "Apache-2.0",
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/oracledb": "^7.0.1",

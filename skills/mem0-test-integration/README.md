@@ -75,7 +75,3 @@ By design, this skill only catches compile and runtime bugs. Logical errors — 
 - [Mem0 Documentation](https://docs.mem0.ai)
 - [Mem0 GitHub](https://github.com/mem0ai/mem0)
 - [API Reference](https://docs.mem0.ai/api-reference)
-
-## License
-
-Apache-2.0
