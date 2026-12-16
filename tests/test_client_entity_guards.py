@@ -77,6 +77,46 @@ class TestDeleteAllBlankEntityIds:
         assert "'*'" in message
 
 
+class TestDeleteAllRequiresEntityId:
+    def test_sync_no_ids_raises_without_http_call(self, sync_client):
+        with pytest.raises(ValueError, match="at least one entity ID"):
+            sync_client.delete_all()
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_async_no_ids_raises_without_http_call(self, async_client):
+        with pytest.raises(ValueError, match="at least one entity ID"):
+            asyncio.run(async_client.delete_all())
+
+        async_client.async_client.delete.assert_not_called()
+
+    def test_unrelated_kwargs_do_not_scope_the_delete(self, sync_client):
+        with pytest.raises(ValueError, match="at least one entity ID"):
+            sync_client.delete_all(metadata={"source": "test"})
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_none_entity_id_does_not_scope_the_delete(self, sync_client):
+        with pytest.raises(ValueError, match="at least one entity ID"):
+            sync_client.delete_all(user_id=None)
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_empty_typed_options_raise(self, sync_client):
+        with pytest.raises(ValueError, match="at least one entity ID"):
+            sync_client.delete_all(DeleteAllMemoryOptions())
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_error_explains_the_risk_and_the_wildcard(self, sync_client):
+        with pytest.raises(ValueError) as exc_info:
+            sync_client.delete_all()
+
+        message = str(exc_info.value)
+        assert "every memory in the project" in message
+        assert "'*'" in message
+
+
 class TestDeleteAllValidInputs:
     def test_sync_sends_entity_id_as_query_param(self, sync_client):
         sync_client.delete_all(user_id="u1")
