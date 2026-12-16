@@ -419,6 +419,30 @@ def _build_session_scope(filters):
     return "&".join(parts)
 
 
+def _hash_exists_in_vector_store(vector_store, search_filters: Dict[str, Any], mem_hash: str) -> bool:
+    """Check whether a memory with the given md5 hash already exists in the scoped vector store."""
+    try:
+        hash_filters = {**search_filters, "hash": mem_hash}
+        result = vector_store.list(filters=hash_filters, top_k=1)
+    except Exception as e:
+        logger.debug(f"Exact hash lookup via vector_store.list failed, falling back to top-k hashes: {e}")
+        return False
+
+    if isinstance(result, (tuple, list)) and len(result) > 0:
+        first_element = result[0]
+        records = first_element if isinstance(first_element, (list, tuple)) else result
+    else:
+        return False
+
+    if not isinstance(records, (list, tuple)):
+        return False
+
+    return any(
+        hasattr(rec, "payload") and isinstance(rec.payload, dict) and rec.payload.get("hash") == mem_hash
+        for rec in records
+    )
+
+
 def _entity_collection_name(provider: str, collection_name: str) -> str:
     separator = "-" if provider == "s3_vectors" else "_"
     return f"{collection_name}{separator}entities"
@@ -1020,8 +1044,13 @@ class Memory(MemoryBase):
                 continue
 
             mem_hash = hashlib.md5(text.encode()).hexdigest()
-            if mem_hash in existing_hashes or mem_hash in seen_hashes:
+            if (
+                mem_hash in existing_hashes
+                or mem_hash in seen_hashes
+                or _hash_exists_in_vector_store(self.vector_store, search_filters, mem_hash)
+            ):
                 logger.debug(f"Skipping duplicate memory (hash match): {text[:50]}")
+                existing_hashes.add(mem_hash)
                 continue
             seen_hashes.add(mem_hash)
 
@@ -2701,8 +2730,13 @@ class AsyncMemory(MemoryBase):
                 continue
 
             mem_hash = hashlib.md5(text.encode()).hexdigest()
-            if mem_hash in existing_hashes or mem_hash in seen_hashes:
+            if (
+                mem_hash in existing_hashes
+                or mem_hash in seen_hashes
+                or await asyncio.to_thread(_hash_exists_in_vector_store, self.vector_store, search_filters, mem_hash)
+            ):
                 logger.debug(f"Skipping duplicate memory (hash match, async): {text[:50]}")
+                existing_hashes.add(mem_hash)
                 continue
             seen_hashes.add(mem_hash)
 
