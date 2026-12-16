@@ -200,6 +200,25 @@ describe("Memory - store lifecycle", () => {
     expect(replacement.query).not.toHaveBeenCalled();
     expect(mockClients).toHaveLength(3);
     await expect(mem.history("after")).rejects.toThrow("Memory is closed");
+    await expect(mem.reset()).rejects.toThrow("Memory is closed");
+  });
+
+  test("reset rebuilds a usable store even if the old client fails to close", async () => {
+    const mem = createPgMemory();
+    await mem.history("first");
+    const [primary] = mockClients;
+    primary.end.mockRejectedValueOnce(new Error("end failed"));
+
+    await expect(mem.reset()).resolves.toBeUndefined();
+    expect(primary.end).toHaveBeenCalledTimes(1);
+    expect(mockClients).toHaveLength(2);
+
+    const replacement = mockClients[1];
+    replacement.query.mockClear();
+    const id = "00000000-0000-0000-0000-000000000001";
+    await expect(mem.get(id)).resolves.toBeNull();
+    expect(replacement.query).toHaveBeenCalledWith(expect.any(String), [id]);
+    await mem.close();
   });
 
   test("closing immediately waits for initialization and closes history", async () => {
