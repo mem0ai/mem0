@@ -11,6 +11,10 @@
       "cliCommand": "mem0"
     }
   ],
+  "toolMetadata": {
+    "memory_search": { "loading": "always" },
+    "memory_add": { "loading": "always" }
+  },
   "contracts": {
     "tools": [
       "memory_search", "memory_add", "memory_get", "memory_list",
