@@ -419,3 +419,69 @@ def test_generate_where_clause_not_contains_negates_instead_of_vanishing():
 
     result = ChromaDB._generate_where_clause({"$not": [{"title": {"icontains": "draft"}}]})
     assert result == {"title": {"$ne": "draft"}}
+
+
+def test_generate_where_clause_top_level_and():
+    """Top-level $and must translate recursively rather than as a metadata field."""
+    result = ChromaDB._generate_where_clause({"$and": [{"kind": "note"}, {"size": 1}]})
+    assert result == {"$and": [{"kind": {"$eq": "note"}}, {"size": {"$eq": 1}}]}
+
+
+def test_generate_where_clause_nested_and_inside_or():
+    """Nested $and inside $or must recurse instead of emitting {'$and': {'$eq': ...}}."""
+    result = ChromaDB._generate_where_clause(
+        {
+            "user_id": "alice",
+            "$or": [{"$and": [{"kind": "note"}, {"size": 1}]}, {"kind": "task"}],
+        }
+    )
+    assert result == {
+        "$and": [
+            {"user_id": {"$eq": "alice"}},
+            {
+                "$or": [
+                    {"$and": [{"kind": {"$eq": "note"}}, {"size": {"$eq": 1}}]},
+                    {"kind": {"$eq": "task"}},
+                ]
+            },
+        ]
+    }
+
+
+def test_generate_where_clause_nested_or_inside_and():
+    """Nested $or inside $and must recurse properly."""
+    result = ChromaDB._generate_where_clause(
+        {
+            "$and": [
+                {"user_id": "alice"},
+                {"$or": [{"kind": "note"}, {"kind": "task"}]},
+            ]
+        }
+    )
+    assert result == {
+        "$and": [
+            {"user_id": {"$eq": "alice"}},
+            {"$or": [{"kind": {"$eq": "note"}}, {"kind": {"$eq": "task"}}]},
+        ]
+    }
+
+
+def test_generate_where_clause_not_with_nested_logical_operators():
+    """$not containing $or or $and must apply De Morgan's laws recursively."""
+    assert ChromaDB._generate_where_clause({"$not": [{"$or": [{"a": 1}, {"b": 2}]}]}) == {
+        "$and": [{"a": {"$ne": 1}}, {"b": {"$ne": 2}}]
+    }
+    assert ChromaDB._generate_where_clause({"$not": [{"$and": [{"a": 1}, {"b": 2}]}]}) == {
+        "$or": [{"a": {"$ne": 1}}, {"b": {"$ne": 2}}]
+    }
+    assert ChromaDB._generate_where_clause({"$not": [{"age": {"gte": 18, "lte": 65}}]}) == {
+        "$or": [{"age": {"$lt": 18}}, {"age": {"$gt": 65}}]
+    }
+
+
+def test_generate_where_clause_or_with_wildcard_branch():
+    """An $or containing a wildcard-only branch must not narrow the filter to the other branches."""
+    assert ChromaDB._generate_where_clause({"user_id": "alice", "$or": [{"agent_id": "*"}, {"category": "work"}]}) == {
+        "user_id": {"$eq": "alice"}
+    }
+    assert ChromaDB._generate_where_clause({"$or": [{"agent_id": "*"}, {"category": "work"}]}) is None
