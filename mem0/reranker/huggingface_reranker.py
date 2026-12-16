@@ -127,7 +127,7 @@ class HuggingFaceReranker(BaseReranker):
                 # Get scores
                 with torch.no_grad():
                     outputs = self.model(**inputs)
-                    batch_scores = outputs.logits.squeeze(-1).cpu().numpy()
+                    batch_scores = outputs.logits.squeeze(-1).detach().float().cpu().numpy()
 
                     # Handle single item case
                     if batch_scores.ndim == 0:
