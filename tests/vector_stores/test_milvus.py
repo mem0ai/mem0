@@ -83,6 +83,28 @@ class TestMilvusDB:
         assert inserted_data[1]['id'] == 'id2'
         assert inserted_data[2]['id'] == 'id3'
 
+    def test_insert_payloads_none(self, milvus_db, mock_milvus_client):
+        """Test that payloads=None is accepted, per the VectorStore contract."""
+        ids = ["id1", "id2"]
+        vectors = [[0.1] * 1536, [0.2] * 1536]
+
+        milvus_db.insert(ids, vectors, None)
+
+        call_args = mock_milvus_client.insert.call_args
+        inserted_data = call_args[1]['data']
+        assert len(inserted_data) == 2
+        assert all(rec["metadata"] is None for rec in inserted_data)
+
+    def test_insert_length_mismatch_raises(self, milvus_db, mock_milvus_client):
+        """Test that mismatched ids/vectors/payloads lengths raise instead of silently truncating."""
+        ids = ["id1", "id2", "id3"]
+        vectors = [[0.1] * 1536]  # one short
+        payloads = [{"user_id": "alice"}, {"user_id": "bob"}, {"user_id": "charlie"}]
+
+        with pytest.raises(ValueError, match="same length"):
+            milvus_db.insert(ids, vectors, payloads)
+        mock_milvus_client.insert.assert_not_called()
+
     def test_create_filter_string_value(self, milvus_db):
         """Test filter creation for string metadata values."""
         filters = {"user_id": "alice"}
