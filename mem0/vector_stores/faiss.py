@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 def _locked(method):
-    """Hold the instance lock so update's existence check and its write cannot interleave with a delete."""
+    """Keep the native index, ID mapping, and payloads in a consistent snapshot."""
 
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
@@ -320,6 +320,7 @@ class FAISS(VectorStoreBase):
 
         return results
 
+    @_locked
     def create_col(self, name: str, distance: str = None):
         """
         Create a new collection.
@@ -346,6 +347,7 @@ class FAISS(VectorStoreBase):
 
         return self
 
+    @_locked
     def insert(
         self,
         vectors: List[list],
@@ -388,6 +390,7 @@ class FAISS(VectorStoreBase):
 
         logger.info(f"Inserted {len(vectors)} vectors into collection {self.collection_name}")
 
+    @_locked
     def search(
         self, query: str, vectors: List[list], top_k: int = 5, filters: Optional[Dict] = None
     ) -> List[OutputData]:
@@ -534,6 +537,7 @@ class FAISS(VectorStoreBase):
         logger.info(f"Updated vector {vector_id} in collection {self.collection_name}")
         return True
 
+    @_locked
     def get(self, vector_id: str) -> OutputData:
         """
         Retrieve a vector by ID.
@@ -558,6 +562,7 @@ class FAISS(VectorStoreBase):
             payload=payload,
         )
 
+    @_locked
     def list_cols(self) -> List[str]:
         """
         List all collections.
@@ -578,6 +583,7 @@ class FAISS(VectorStoreBase):
             logger.warning(f"Failed to list collections: {e}")
             return [self.collection_name] if self.index else []
 
+    @_locked
     def delete_col(self):
         """
         Delete a collection.
@@ -604,6 +610,7 @@ class FAISS(VectorStoreBase):
         self.docstore = {}
         self.index_to_id = {}
 
+    @_locked
     def col_info(self) -> Dict:
         """
         Get information about a collection.
@@ -621,6 +628,7 @@ class FAISS(VectorStoreBase):
             "distance": self.distance_strategy,
         }
 
+    @_locked
     def list(self, filters: Optional[Dict] = None, top_k: int = 100) -> List[OutputData]:
         """
         List all vectors in a collection.
@@ -658,6 +666,7 @@ class FAISS(VectorStoreBase):
 
         return [results]
 
+    @_locked
     def reset(self):
         """Reset the index by deleting and recreating it."""
         logger.warning(f"Resetting index {self.collection_name}...")

@@ -724,6 +724,7 @@ class TestFAISSSecurityIntegration:
             with patch("faiss.IndexFlatL2"):
                 faiss_store = FAISS.__new__(FAISS)
                 faiss_store.collection_name = "test_del"
+                faiss_store._lock = threading.RLock()
                 faiss_store.path = faiss_path
                 faiss_store.index = Mock()
                 faiss_store.docstore = {}
