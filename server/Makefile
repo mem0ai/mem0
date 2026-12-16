@@ -24,7 +24,14 @@ down:
 	docker compose down
 
 clean:
+	@if [ -L history ]; then echo "error: history is a symlink; refusing to remove it"; exit 1; fi
+	@if [ "$(CLEAN_CONFIRM)" != "1" ]; then \
+		printf 'Remove Docker volumes and server/history? Type yes to continue: '; \
+		read answer; \
+		[ "$$answer" = "yes" ] || { echo "Clean cancelled."; exit 1; }; \
+	fi
 	docker compose down -v
+	@if [ -d history ]; then rm -rf -- ./history; fi
 
 logs:
 	docker compose logs -f
