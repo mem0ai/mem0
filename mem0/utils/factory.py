@@ -263,12 +263,18 @@ class RerankerFactory:
 
         class_path, config_class = cls.provider_to_class[provider_name]
 
-        # Handle configuration
+        # Handle configuration. Merge the provided values with kwargs so an
+        # explicit keyword argument overrides a value from the dict/config
+        # object. Passing `config_class(**config, **kwargs)` directly raises
+        # TypeError when the same key appears in both, and forwarding only
+        # `config` would silently drop kwargs.
         if config is None:
             config = config_class(**kwargs)
         elif isinstance(config, dict):
-            config = config_class(**config, **kwargs)
-        elif not isinstance(config, BaseRerankerConfig):
+            config = config_class(**{**config, **kwargs})
+        elif isinstance(config, BaseRerankerConfig):
+            config = config_class(**{**config.model_dump(), **kwargs})
+        else:
             raise ValueError(f"Config must be a {config_class.__name__} instance or dict")
 
         # Import and create the reranker class
