@@ -419,8 +419,12 @@ def _build_session_scope(filters):
     return "&".join(parts)
 
 
+# Vector stores whose index names cannot contain underscores.
+_DASH_SEPARATED_ENTITY_STORES = frozenset({"s3_vectors", "pinecone", "azure_ai_search"})
+
+
 def _entity_collection_name(provider: str, collection_name: str) -> str:
-    separator = "-" if provider == "s3_vectors" else "_"
+    separator = "-" if provider in _DASH_SEPARATED_ENTITY_STORES else "_"
     return f"{collection_name}{separator}entities"
 
 

@@ -39,8 +39,9 @@ def test_create_memory(memory_client):
     assert result["results"][0]["memory"] == data
 
 
-def test_entity_collection_name_uses_dash_for_s3_vectors():
-    assert _entity_collection_name("s3_vectors", "test-index") == "test-index-entities"
+@pytest.mark.parametrize("provider", ["s3_vectors", "pinecone", "azure_ai_search"])
+def test_entity_collection_name_uses_dash_where_underscores_are_invalid(provider):
+    assert _entity_collection_name(provider, "test-index") == "test-index-entities"
 
 
 def test_entity_collection_name_keeps_underscore_for_other_stores():
