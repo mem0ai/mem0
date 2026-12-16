@@ -6,8 +6,8 @@ How Mem0 processes, stores, and retrieves memories under the hood.
 
 - [Core Concept](#core-concept)
 - [Memory Processing Pipeline](#memory-processing-pipeline)
-- [Retrieval Pipeline](#retrieval-pipeline)
-- [Memory Lifecycle](#memory-lifecycle)
+- [Retrieval Pipeline](#retrieval-pipeline-v3)
+- [Memory Lifecycle](#memory-lifecycle-v3)
 - [Memory Object Structure](#memory-object-structure)
 - [Scoping & Multi-Tenancy](#scoping--multi-tenancy)
 - [Memory Layers](#memory-layers)
