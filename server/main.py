@@ -402,6 +402,25 @@ def _serialize_memory(row: Any) -> Dict[str, Any]:
     }
 
 
+_ENTITY_ID_KEYS = ("user_id", "agent_id", "run_id")
+_WILDCARD = "*"
+
+
+def _is_scoped(*values: Any) -> bool:
+    """True when at least one identifier narrows the query to a specific entity.
+
+    A wildcard ``"*"`` matches every row in the vector stores, so on its own it
+    is no more scoped than passing no identifier at all.
+    """
+    return any(value is not None and str(value).strip() not in ("", _WILDCARD) for value in values)
+
+
+def _require_admin_for_unscoped(request: Request, auth: Any, action: str) -> None:
+    auth_type = getattr(request.state, "auth_type", "none")
+    if auth is not None and auth.role != "admin" and auth_type not in {"admin_api_key", "disabled"}:
+        raise HTTPException(status_code=403, detail=f"Admin role required to {action}.")
+
+
 def _list_all_memories(limit: int = ALL_MEMORIES_LIMIT) -> Dict[str, Any]:
     results = get_memory_instance().vector_store.list(top_k=limit)
     rows = results[0] if results and isinstance(results, list) and isinstance(results[0], list) else results or []
@@ -418,14 +437,13 @@ def get_all_memories(
     show_expired: bool = Query(False),
     _auth=Depends(verify_auth),
 ):
-    """Retrieve stored memories. Lists all memories when no identifier is provided (admin only)."""
+    """Retrieve stored memories. Unscoped or wildcard-only listing is admin only."""
     try:
-        if not any([user_id, run_id, agent_id]):
-            auth_type = getattr(request.state, "auth_type", "none")
-            if _auth is not None and _auth.role != "admin" and auth_type not in {"admin_api_key", "disabled"}:
-                raise HTTPException(status_code=403, detail="Admin role required to list all memories.")
-            # Admin all-memory listing is intentionally raw; scoped get_all below applies expiry visibility.
-            return _list_all_memories(limit=top_k if top_k is not None else ALL_MEMORIES_LIMIT)
+        if not _is_scoped(user_id, run_id, agent_id):
+            _require_admin_for_unscoped(request, _auth, "list all memories")
+            if not any([user_id, run_id, agent_id]):
+                # Admin all-memory listing is intentionally raw; scoped get_all below applies expiry visibility.
+                return _list_all_memories(limit=top_k if top_k is not None else ALL_MEMORIES_LIMIT)
         filters = {
             k: v for k, v in {"user_id": user_id, "run_id": run_id, "agent_id": agent_id}.items() if v
         }
@@ -450,12 +468,12 @@ def get_memory(memory_id: str, _auth=Depends(verify_auth)):
 
 
 @app.post("/search", summary="Search memories")
-def search_memories(search_req: SearchRequest, _auth=Depends(verify_auth)):
-    """Search for memories based on a query."""
+def search_memories(request: Request, search_req: SearchRequest, _auth=Depends(verify_auth)):
+    """Search for memories based on a query. Wildcard-only scoping is admin only."""
     try:
         filters = search_req.filters or {}
         deprecated_keys = []
-        for entity_key in ("user_id", "agent_id", "run_id"):
+        for entity_key in _ENTITY_ID_KEYS:
             entity_val = getattr(search_req, entity_key, None)
             if entity_val:
                 filters[entity_key] = entity_val
@@ -466,6 +484,11 @@ def search_memories(search_req: SearchRequest, _auth=Depends(verify_auth)):
                 ", ".join(deprecated_keys),
                 ", ".join(f'"{k}": "..."' for k in deprecated_keys),
             )
+        # Filters with no identifier at all are rejected by the SDK with a 400; only gate the
+        # case it accepts, where every identifier given is a wildcard that matches all rows.
+        entity_values = [filters[k] for k in _ENTITY_ID_KEYS if k in filters]
+        if entity_values and not _is_scoped(*entity_values):
+            _require_admin_for_unscoped(request, _auth, "search across all memories")
         params = {}
         if search_req.top_k is not None:
             params["top_k"] = search_req.top_k
