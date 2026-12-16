@@ -67,6 +67,25 @@ curl -fsSL https://raw.githubusercontent.com/mem0ai/mem0/main/scripts/oss-to-pla
 
 If you are using a different vector store and want to migrate to Platform, please contact Mem0 support and we’ll send you a custom migration script for your setup.
 
+#### Review a single user's memories before importing
+
+With Bash and Python 3 installed, download the script and set `QDRANT_URL` and `QDRANT_API_KEY` for your hosted Qdrant instance. Replace `alice` with your user ID and `mem0` with the collection name from your OSS configuration.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mem0ai/mem0/main/scripts/oss-to-platform-migrate.sh -o oss-to-platform-migrate.sh
+bash oss-to-platform-migrate.sh --export-only --qdrant-collection mem0 --user-id alice --output memories.json
+```
+
+Open `memories.json` locally. Check `source.filters.user_id`, `record_count`, and the contents of `records`. The file contains memory text and metadata, so keep it private.
+
+To import the reviewed file, set `MEM0_API_KEY` for the destination project and run the following command in the same directory.
+
+```bash
+bash oss-to-platform-migrate.sh --import-only --input memories.json
+```
+
+Check the import summary. If it lists changed, invalid, or failed records, open the JSON file shown next to `Review file` to see which records need attention.
+
 ### 2. Install or Update SDK
 
 Ensure you have the latest version of the SDK, which supports both OSS and Platform clients.
