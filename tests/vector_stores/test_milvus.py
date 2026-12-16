@@ -379,6 +379,26 @@ class TestMilvusDB:
         upserted = mock_milvus_client.upsert.call_args[1]["data"]
         assert upserted["text"] == "hello"
 
+    def test_keyword_search_failure_is_logged_as_warning(self, milvus_db, mock_milvus_client, caplog):
+        """keyword_search must not silently swallow server errors: an auth
+        failure or network fault degrades hybrid retrieval to dense-only with
+        no other signal, so the failure has to be logged at warning level with
+        the underlying error (not hidden behind debug)."""
+        import logging
+
+        assert milvus_db._has_bm25_schema is True
+        mock_milvus_client.search.side_effect = Exception(
+            "unauthenticated: invalid api key"
+        )
+
+        with caplog.at_level(logging.WARNING, logger="mem0.vector_stores.milvus"):
+            result = milvus_db.keyword_search("hello")
+
+        assert result is None
+        warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert warnings, "keyword_search swallowed a server error without any warning-level log"
+        assert "unauthenticated" in warnings[0].getMessage()
+
     def test_collection_already_exists(self, mock_milvus_client):
         """Test that existing collection is not recreated."""
         mock_milvus_client.has_collection.return_value = True

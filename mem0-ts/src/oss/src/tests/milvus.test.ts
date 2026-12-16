@@ -537,6 +537,29 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     });
   });
 
+  it("logs a warning when keywordSearch fails server-side instead of failing silently", async () => {
+    // An auth failure or network fault degrades hybrid retrieval to
+    // dense-only with no other signal — the operator must be able to tell it
+    // apart from "collection has no BM25 schema" (which returns null quietly).
+    const client = new FakeMilvusClient({ bm25: ["mem0"] });
+    const searchError = jest.spyOn(client, "search").mockImplementation(() => {
+      throw new Error("unauthenticated: invalid api key");
+    });
+    const warn = jest.spyOn(console, "warn");
+    const store = makeStore(client, { metricType: "COSINE" });
+    await store.initialize();
+
+    expect(await store.keywordSearch("q")).toBeNull();
+
+    expect(searchError).toHaveBeenCalled();
+    const warningText = warn.mock.calls
+      .map((args) => args.map(String).join(" "))
+      .join("\n");
+    expect(warningText).toContain("keyword search");
+    expect(warningText).toContain("unauthenticated");
+    warn.mockRestore();
+  });
+
   it("detects the BM25 schema on a pre-existing collection via describeCollection", async () => {
     const client = new FakeMilvusClient({ bm25: ["mem0"] });
     client.searchResponse = { results: [] };
