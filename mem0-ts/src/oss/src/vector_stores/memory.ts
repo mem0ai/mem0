@@ -56,6 +56,10 @@ export class MemoryVectorStore implements VectorStore {
     this.init();
   }
 
+  close(): void {
+    this.db.close();
+  }
+
   private init(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS vectors (
