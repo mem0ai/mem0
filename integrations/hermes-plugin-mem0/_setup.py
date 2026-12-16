@@ -140,7 +140,7 @@ def _model_block(flags: dict, registry: dict, prefix: str) -> tuple[str, dict, d
 def build_oss_config(flags: dict[str, str]) -> tuple[dict, dict[str, str]]:
     """Build (oss_config for mem0.json, env_writes of secrets for .env) from parsed flags."""
     llm_id, llm_def, llm_config = _model_block(flags, LLM_PROVIDERS, "oss_llm")
-    if llm_id == "openai" and llm_config["model"] == "gpt-5-mini":
+    if llm_id == "openai" and llm_config["model"] == "gpt-6-luna":
         llm_config["is_reasoning_model"] = True
     embedder_id, embedder_def, embedder_config = _model_block(flags, EMBEDDER_PROVIDERS, "oss_embedder")
     dims = KNOWN_DIMS.get(embedder_config["model"])
