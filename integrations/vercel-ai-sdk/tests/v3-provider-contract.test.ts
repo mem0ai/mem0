@@ -483,4 +483,114 @@ describe("V3 Provider Contract", () => {
       expect(body.filters.category).toBe("preferences");
     });
   });
+
+  describe("doStream Mem0 source metadata", () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("emits Mem0 source part after stream-start and exposes it via streamText().sources", async () => {
+      const { streamText } = require("ai");
+      const retrievedMemories = [
+        { id: "mem-1", memory: "User's favorite color is cobalt blue." },
+      ];
+
+      // 1) addMemories fetch, 2) getMemories fetch
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ event_id: "evt-1" }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => retrievedMemories });
+
+      const baseStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "txt-1" });
+          controller.enqueue({ type: "text-delta", id: "txt-1", delta: "Cobalt blue." });
+          controller.enqueue({ type: "text-end", id: "txt-1" });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: { inputTokens: { total: 5 }, outputTokens: { total: 3 } },
+          });
+          controller.close();
+        },
+      });
+
+      jest.spyOn(Mem0ClassSelector.prototype, "createProvider").mockReturnValue({
+        specificationVersion: "v3",
+        provider: "openai",
+        modelId: "gpt-4o",
+        supportedUrls: { "*": [/.*/] },
+        doGenerate: jest.fn(),
+        doStream: jest.fn().mockResolvedValue({
+          stream: baseStream,
+          request: { body: { mocked: true } },
+        }),
+      } as any);
+
+      const model = new Mem0GenericLanguageModel(
+        "gpt-4o",
+        { user_id: "test-user" },
+        { provider: "openai", mem0ApiKey: "test-key", apiKey: "test-openai-key" }
+      );
+
+      const result = streamText({ model, prompt: "What is my favorite color?" });
+      const parts: any[] = [];
+      for await (const part of result.fullStream) {
+        parts.push(part);
+      }
+      const sources = await result.sources;
+      const text = await result.text;
+
+      expect(text).toBe("Cobalt blue.");
+      expect(parts.some((p) => p.type === "source")).toBe(true);
+      expect(sources).toHaveLength(1);
+      expect(sources[0]).toMatchObject({
+        type: "source",
+        sourceType: "url",
+        title: "Mem0 Memories",
+        providerMetadata: {
+          mem0: {
+            memories: retrievedMemories,
+            memoriesText: "User's favorite color is cobalt blue.",
+          },
+        },
+      });
+    });
+
+    it("returns base stream unchanged when no memories are retrieved", async () => {
+      mockFetch
+        .mockResolvedValueOnce({ ok: true, json: async () => ({ event_id: "evt-2" }) })
+        .mockResolvedValueOnce({ ok: true, json: async () => [] });
+
+      const baseStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-delta", id: "txt-1", delta: "Hello" });
+          controller.close();
+        },
+      });
+      const baseResponse = { stream: baseStream, request: { body: {} } };
+
+      jest.spyOn(Mem0ClassSelector.prototype, "createProvider").mockReturnValue({
+        specificationVersion: "v3",
+        provider: "openai",
+        modelId: "gpt-4o",
+        supportedUrls: { "*": [/.*/] },
+        doGenerate: jest.fn(),
+        doStream: jest.fn().mockResolvedValue(baseResponse),
+      } as any);
+
+      const model = new Mem0GenericLanguageModel(
+        "gpt-4o",
+        { user_id: "test-user" },
+        { provider: "openai", mem0ApiKey: "test-key", apiKey: "test-openai-key" }
+      );
+
+      const res = await model.doStream({
+        prompt: [{ role: "user", content: [{ type: "text", text: "Hi" }] }],
+      } as any);
+
+      expect(res).toBe(baseResponse);
+    });
+  });
 });
