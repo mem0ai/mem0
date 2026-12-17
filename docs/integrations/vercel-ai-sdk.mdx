@@ -95,7 +95,7 @@ import { createMem0 } from "@mem0/vercel-ai-provider";
 const mem0 = createMem0();
 
 const { text } = await generateText({
-  model: mem0("gpt-5-mini", { user_id: "borat" }),
+  model: mem0("gpt-6-luna", { user_id: "borat" }),
   prompt: "Suggest me a good car to buy!",
 });
 ```
@@ -111,7 +111,7 @@ const prompt = "Suggest me a good car to buy.";
 const memories = await retrieveMemories(prompt, { user_id: "borat" });
 
 const { text } = await generateText({
-  model: openai("gpt-5-mini"),
+  model: openai("gpt-6-luna"),
   prompt: prompt,
   system: memories,
 });
@@ -126,7 +126,7 @@ import { createMem0 } from "@mem0/vercel-ai-provider";
 const mem0 = createMem0();
 
 const { text } = await generateText({
-  model: mem0("gpt-5-mini", { user_id: "borat" }),
+  model: mem0("gpt-6-luna", { user_id: "borat" }),
   messages: [
     {
       role: "user",
@@ -148,7 +148,7 @@ import { createMem0 } from "@mem0/vercel-ai-provider";
 const mem0 = createMem0();
 
 const { textStream } = streamText({
-  model: mem0("gpt-5-mini", {
+  model: mem0("gpt-6-luna", {
     user_id: "borat",
   }),
   prompt: "Suggest me a good car to buy! Why is it better than the other cars for me? Give options for every price range.",
@@ -200,7 +200,7 @@ console.log(result);
 
 ```typescript
 const { text, sources } = await generateText({
-  model: mem0("gpt-5-mini", { user_id: "borat" }),
+  model: mem0("gpt-6-luna", { user_id: "borat" }),
   prompt: "Suggest me a good car to buy!",
 });
 
