@@ -253,7 +253,7 @@ async def chat_with_memories(message: str, user_id: str = "default_user") -> str
     ]
 
     response = await async_openai_client.chat.completions.create(
-        model="gpt-5-mini",
+        model="gpt-6-luna",
         messages=messages
     )
 
@@ -278,7 +278,7 @@ async def handle_initialization_errors():
     try:
         config = MemoryConfig(
             vector_store={"provider": "chroma", "config": {"path": "./chroma_db"}},
-            llm={"provider": "openai", "config": {"model": "gpt-5-mini"}}
+            llm={"provider": "openai", "config": {"model": "gpt-6-luna"}}
         )
         AsyncMemory(config=config)
         print("AsyncMemory initialized successfully")

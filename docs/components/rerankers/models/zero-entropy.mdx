@@ -34,7 +34,7 @@ config = {
     "llm": {
         "provider": "openai",
         "config": {
-            "model": "gpt-5-mini"
+            "model": "gpt-6-luna"
         }
     },
     "rerank": {
@@ -98,7 +98,7 @@ os.environ["ZERO_ENTROPY_API_KEY"] = "your-api-key"
 # Initialize memory with Zero Entropy reranker
 config = {
     "vector_store": {"provider": "chroma"},
-    "llm": {"provider": "openai", "config": {"model": "gpt-5-mini"}},
+    "llm": {"provider": "openai", "config": {"model": "gpt-6-luna"}},
     "rerank": {"provider": "zero_entropy", "config": {"model": "zerank-1"}}
 }
 

@@ -51,7 +51,7 @@ config = {
     },
     "llm": {
         "provider": "openai",
-        "config": {"model": "gpt-5-mini", "temperature": 0.1},
+        "config": {"model": "gpt-6-luna", "temperature": 0.1},
     },
     "embedder": {
         "provider": "openai",
@@ -72,7 +72,7 @@ import { Memory } from "mem0ai/oss";
 const memory = new Memory({
   llm: {
     provider: "openai",
-    config: { apiKey: process.env.OPENAI_API_KEY || "", model: "gpt-5-mini", temperature: 0.1 },
+    config: { apiKey: process.env.OPENAI_API_KEY || "", model: "gpt-6-luna", temperature: 0.1 },
   },
   embedder: {
     provider: "openai",

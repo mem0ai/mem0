@@ -98,7 +98,7 @@ const carRecommendationTool = zodResponsesFunction({
 
 // Use the tool in your OpenAI request
 const response = await openAIClient.responses.create({
-    model: "gpt-5-mini",
+    model: "gpt-6-luna",
     tools: [{ type: "web_search_preview" }, carRecommendationTool],
     input: `${getMemoryString(relevantMemories)}\n${userInput}`,
 });
@@ -110,7 +110,7 @@ Combine memory with web search for up-to-date recommendations:
 
 ```javascript
 const response = await openAIClient.responses.create({
-    model: "gpt-5-mini",
+    model: "gpt-6-luna",
     tools: [{ type: "web_search_preview" }, carRecommendationTool],
     input: `${getMemoryString(relevantMemories)}\n${userInput}`,
 });
@@ -178,7 +178,7 @@ async function main(memory = false) {
   }
 
   const response = await openAIClient.responses.create({
-    model: "gpt-5-mini",
+    model: "gpt-6-luna",
     tools: [{ type: "web_search_preview" }, tool],
     input: `${getMemoryString(relevantMemories)}\n${input}`,
   });

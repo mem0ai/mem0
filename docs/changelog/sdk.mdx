@@ -7,6 +7,13 @@ mode: "wide"
 <Tabs>
 <Tab title="Python">
 
+<Update label="2026-12-16" description="Unreleased">
+
+**Bug Fixes:**
+- **LLMs:** The zero-config default model is now `gpt-6-luna` (was `gpt-5-mini`). OpenAI retires the GPT-5 line from the API on 2026-12-11 with no automatic fallback, so `Memory()` without an `llm` config would start failing that day ([#8306](https://github.com/mem0ai/mem0/pull/8306))
+
+</Update>
+
 <Update label="2026-09-25" description="v2.2.1">
 
 **Bug Fixes:**
@@ -1256,6 +1263,13 @@ See the [OSS v2 to v3 migration guide](https://docs.mem0.ai/migration/oss-v2-to-
 </Tab>
 
 <Tab title="TypeScript">
+
+<Update label="2026-12-16" description="Unreleased">
+
+**Bug Fixes:**
+- **LLMs:** The OSS default model is now `gpt-6-luna` (was `gpt-5-mini`), matching the Python SDK after OpenAI retires the GPT-5 line from the API on 2026-12-11 ([#8306](https://github.com/mem0ai/mem0/pull/8306))
+
+</Update>
 
 <Update label="2026-09-25" description="v3.3.1">
 
@@ -2835,6 +2849,13 @@ Existing memories written by the previous versions are not rewritten. If your me
 </Tab>
 
 <Tab title="OpenClaw">
+
+<Update label="2026-12-16" description="Unreleased">
+
+**Bug Fixes:**
+- **OSS defaults:** Open-source mode now defaults to `gpt-6-luna` for fact extraction (was `gpt-5-mini`), matching the SDK default after OpenAI retires the GPT-5 line from the API on 2026-12-11 ([#8306](https://github.com/mem0ai/mem0/pull/8306))
+
+</Update>
 
 <Update label="2026-09-23" description="openclaw-mem0 v1.2.1">
 
