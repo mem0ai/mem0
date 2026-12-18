@@ -162,6 +162,40 @@ class TestPromptOverridesCustomInstructions:
         assert "config-level instructions" in user_prompt
 
 
+class TestAsyncAddToVectorStoreMalformedExtraction:
+    @pytest.fixture
+    def mock_async_memory(self, mocker):
+        """AsyncMemory with mocks, and a db that returns no prior messages."""
+        _setup_mocks(mocker)
+        memory = AsyncMemory()
+        memory.config = mocker.MagicMock()
+        memory.config.custom_instructions = None
+        memory.custom_instructions = None
+        memory.db.get_last_messages = MagicMock(return_value=[])
+        memory.db.save_messages = MagicMock()
+        return memory
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            '{"memory": ["User likes Python", {"text": "User is a developer"}]}',
+            '{"memory": [null, {"text": "User is a developer"}]}',
+            '{"memory": "User likes Python"}',
+        ],
+    )
+    async def test_async_malformed_extraction_does_not_abort_add(self, mocker, mock_async_memory, payload):
+        """The async pipeline drops malformed entries the same way the sync one does."""
+        mock_async_memory.llm.generate_response.return_value = payload
+        mocker.patch("mem0.memory.main.capture_event")
+
+        result = await mock_async_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "test"}], metadata={}, effective_filters={}, infer=True
+        )
+
+        assert isinstance(result, list)
+
+
 class TestAsyncUpdate:
     @pytest.fixture
     def mock_async_memory(self, mocker):
