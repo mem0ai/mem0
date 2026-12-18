@@ -1866,6 +1866,10 @@ class Memory(MemoryBase):
 
         if text is None and metadata is None and expiration_date is _UNSET:
             raise ValueError("At least one of text, metadata, or expiration_date must be provided.")
+        # An empty or whitespace-only text would replace the stored memory with nothing
+        # while reporting success. text=None (omitted) still means "leave the text unchanged".
+        if text is not None and not text.strip():
+            raise ValueError("Memory text cannot be empty or whitespace only.")
 
         update_metadata = deepcopy(metadata) if metadata is not None else None
         if expiration_date is not _UNSET:
@@ -3546,6 +3550,10 @@ class AsyncMemory(MemoryBase):
 
         if text is None and metadata is None and expiration_date is _UNSET:
             raise ValueError("At least one of text, metadata, or expiration_date must be provided.")
+        # An empty or whitespace-only text would replace the stored memory with nothing
+        # while reporting success. text=None (omitted) still means "leave the text unchanged".
+        if text is not None and not text.strip():
+            raise ValueError("Memory text cannot be empty or whitespace only.")
 
         update_metadata = deepcopy(metadata) if metadata is not None else None
         if expiration_date is not _UNSET:
