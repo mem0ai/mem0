@@ -299,3 +299,64 @@ class TestSQLiteManager:
         assert msg_count == 0
         assert hist_count == 0
         mgr2.close()
+
+    # ========== Message Storage Tests ==========
+
+    def test_save_messages_batch_over_cap_keeps_newest(self, memory_manager):
+        """Saving more than 10 messages in one batch keeps the newest 10 in insertion order."""
+        messages = [{"role": "user", "content": f"m{i}", "name": None} for i in range(15)]
+        memory_manager.save_messages(messages, "session-1")
+
+        stored = memory_manager.get_last_messages("session-1", limit=10)
+        assert [m["content"] for m in stored] == [f"m{i}" for i in range(5, 15)]
+
+        count = memory_manager.connection.execute(
+            "SELECT COUNT(*) FROM messages WHERE session_scope = ?", ("session-1",)
+        ).fetchone()[0]
+        assert count == 10
+
+    def test_get_last_messages_limit_smaller_than_batch(self, memory_manager):
+        """A limit smaller than the saved batch returns the newest rows chronologically."""
+        messages = [{"role": "user", "content": f"m{i}", "name": None} for i in range(15)]
+        memory_manager.save_messages(messages, "session-1")
+
+        last_three = memory_manager.get_last_messages("session-1", limit=3)
+        assert [m["content"] for m in last_three] == ["m12", "m13", "m14"]
+
+    def test_save_messages_separate_calls_preserve_chronological_order(self, memory_manager):
+        """Messages from separate save calls stay in chronological order."""
+        memory_manager.save_messages(
+            [{"role": "user", "content": f"a{i}", "name": None} for i in range(3)], "session-1"
+        )
+        memory_manager.save_messages(
+            [{"role": "user", "content": f"b{i}", "name": None} for i in range(3)], "session-1"
+        )
+
+        stored = memory_manager.get_last_messages("session-1", limit=10)
+        assert [m["content"] for m in stored] == ["a0", "a1", "a2", "b0", "b1", "b2"]
+
+    def test_save_messages_session_scope_isolation(self, memory_manager):
+        """Eviction and retrieval for one scope do not affect another scope."""
+        memory_manager.save_messages(
+            [{"role": "user", "content": f"m{i}", "name": None} for i in range(15)], "session-1"
+        )
+        memory_manager.save_messages(
+            [
+                {"role": "user", "content": "other0", "name": None},
+                {"role": "user", "content": "other1", "name": None},
+            ],
+            "session-2",
+        )
+
+        assert [m["content"] for m in memory_manager.get_last_messages("session-2", limit=10)] == ["other0", "other1"]
+        assert [m["content"] for m in memory_manager.get_last_messages("session-1", limit=10)] == [
+            f"m{i}" for i in range(5, 15)
+        ]
+
+    def test_save_messages_empty_list_is_noop(self, memory_manager):
+        """Saving an empty batch leaves existing messages untouched."""
+        memory_manager.save_messages([{"role": "user", "content": "m0", "name": None}], "session-1")
+        memory_manager.save_messages([], "session-1")
+
+        assert [m["content"] for m in memory_manager.get_last_messages("session-1", limit=10)] == ["m0"]
+        assert memory_manager.get_last_messages("missing", limit=10) == []
