@@ -28,10 +28,10 @@ class DirectOpenAILLM(OpenAILLM):
             fields.update({k: getattr(config, k, None) for k in _OPTIONAL_FIELDS})
             config = OpenAIConfig(**fields)
         if not config.model:
-            config.model = "gpt-5-mini"
+            config.model = "gpt-6-luna"
         # Configs predating the setup marker: keep the default model reasoning-safe
         # without overriding an explicit user choice.
-        if config.model == "gpt-5-mini" and config.is_reasoning_model is None:
+        if config.model == "gpt-6-luna" and config.is_reasoning_model is None:
             config.is_reasoning_model = True
         # Bypass OpenAILLM.__init__ (it picks OpenRouter when OPENROUTER_API_KEY is
         # set); LLMBase still owns validation and supported-parameter filtering.
