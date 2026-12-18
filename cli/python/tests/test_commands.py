@@ -932,6 +932,22 @@ class TestImportCommand:
             cmd_import(mock_backend, str(file_path), user_id="alice", agent_id=None)
         assert mock_backend.add.call_count == 2
 
+    def test_import_all_failed_exits_nonzero(self, mock_backend, tmp_path):
+        file_path = tmp_path / "import.json"
+        data = [{"memory": "Test memory 1"}]
+        file_path.write_text(json.dumps(data))
+        mock_backend.add.side_effect = RuntimeError("API key expired")
+        console, _buf = _make_console()
+        err_console, err_buf = _make_err_console()
+        with (
+            patch("mem0_cli.commands.utils.console", console),
+            patch("mem0_cli.commands.utils.err_console", err_console),
+            pytest.raises((SystemExit, TyperExit)) as exc_info,
+        ):
+            cmd_import(mock_backend, str(file_path), user_id="alice", agent_id=None)
+        assert exc_info.value.exit_code != 0
+        assert "API key expired" in err_buf.getvalue()
+
     def test_import_invalid_file(self, mock_backend):
         console, _buf = _make_console()
         err_console, _err_buf = _make_err_console()
