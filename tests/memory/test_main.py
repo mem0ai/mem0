@@ -66,6 +66,27 @@ class TestAddToVectorStoreErrors:
         assert result == []
         assert any("Error parsing extraction response" in record.message for record in caplog.records), "Expected error message not found in logs"
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            '{"memory": ["User likes Python", {"text": "User is a developer"}]}',
+            '{"memory": [null, {"text": "User is a developer"}]}',
+            '{"memory": "User likes Python"}',
+            '{"memory": {"text": "User is a developer"}}',
+        ],
+    )
+    def test_malformed_extraction_entries_do_not_abort_add(self, mocker, mock_memory, payload, caplog):
+        """A structurally malformed extraction payload must not abort add()."""
+        mock_memory.llm.generate_response.return_value = payload
+        mocker.patch("mem0.memory.main.capture_event")
+
+        with caplog.at_level(logging.WARNING):
+            result = mock_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "test"}], metadata={}, filters={}, infer=True
+            )
+
+        assert isinstance(result, list)
+
     def test_empty_llm_response_memory_actions(self, mock_memory, caplog):
         """Test empty response from LLM during memory actions (v3: single-pass, 1 LLM call)"""
         # Setup — v3 pipeline does a single LLM call that returns empty/invalid response
@@ -139,6 +160,40 @@ class TestPromptOverridesCustomInstructions:
 
         user_prompt = mock_memory.llm.generate_response.call_args[1]["messages"][1]["content"]
         assert "config-level instructions" in user_prompt
+
+
+class TestAsyncAddToVectorStoreMalformedExtraction:
+    @pytest.fixture
+    def mock_async_memory(self, mocker):
+        """AsyncMemory with mocks, and a db that returns no prior messages."""
+        _setup_mocks(mocker)
+        memory = AsyncMemory()
+        memory.config = mocker.MagicMock()
+        memory.config.custom_instructions = None
+        memory.custom_instructions = None
+        memory.db.get_last_messages = MagicMock(return_value=[])
+        memory.db.save_messages = MagicMock()
+        return memory
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            '{"memory": ["User likes Python", {"text": "User is a developer"}]}',
+            '{"memory": [null, {"text": "User is a developer"}]}',
+            '{"memory": "User likes Python"}',
+        ],
+    )
+    async def test_async_malformed_extraction_does_not_abort_add(self, mocker, mock_async_memory, payload):
+        """The async pipeline drops malformed entries the same way the sync one does."""
+        mock_async_memory.llm.generate_response.return_value = payload
+        mocker.patch("mem0.memory.main.capture_event")
+
+        result = await mock_async_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "test"}], metadata={}, effective_filters={}, infer=True
+        )
+
+        assert isinstance(result, list)
 
 
 class TestAsyncUpdate:
@@ -1378,3 +1433,14 @@ async def test_async_update_reports_not_found_when_store_finds_nothing(mocker):
         await memory._update_memory("m1", "new", {"new": [0.1, 0.2, 0.3]})
 
     memory.db.add_history.assert_not_called()
+
+
+def test_valid_extraction_entries_keeps_only_usable_entries():
+    """The extraction filter drops entries that carry no usable text."""
+    from mem0.memory.main import _valid_extraction_entries
+
+    assert _valid_extraction_entries(
+        ["User likes Python", None, {"text": ""}, {"text": "   "}, {"text": 5}, {"text": "ok"}, {}]
+    ) == [{"text": "ok"}]
+    assert _valid_extraction_entries("User likes Python") == []
+    assert _valid_extraction_entries(None) == []
