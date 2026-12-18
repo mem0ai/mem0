@@ -484,6 +484,38 @@ class _AsyncOSSProject:
         raise ValueError(_PROJECT_UPDATE_UNSUPPORTED_ERROR)
 
 
+def _valid_extraction_entries(entries: Any) -> list[dict]:
+    """Keep the usable entries of an extraction payload and drop malformed ones.
+
+    The extraction prompt asks for ``{"memory": [{"text": ...}, ...]}``, but a model can
+    return a bare string, ``null`` or a mixed list. Every later phase reads ``text`` off
+    each entry, so one bad entry used to abort the whole ``add()`` with an
+    ``AttributeError`` even when good entries were present.
+
+    Args:
+        entries: The value of ``memory`` in the parsed extraction response.
+
+    Returns:
+        The entries that are dicts with a non-empty string ``text``.
+    """
+    if not isinstance(entries, list):
+        if entries is not None:
+            logger.warning(f"Ignoring extraction payload that is not a list: {type(entries).__name__}")
+        return []
+
+    valid = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            logger.warning(f"Skipping malformed extraction entry: {type(entry).__name__}")
+            continue
+        text = entry.get("text")
+        if not isinstance(text, str) or not text.strip():
+            logger.warning(f"Skipping extraction entry without usable text: {entry!r}")
+            continue
+        valid.append(entry)
+    return valid
+
+
 class Memory(MemoryBase):
     def __init__(self, config: MemoryConfig = MemoryConfig()):
         self.config = config
@@ -984,6 +1016,8 @@ class Memory(MemoryBase):
         except Exception as e:
             logger.error(f"Error parsing extraction response: {e}")
             extracted_memories = []
+
+        extracted_memories = _valid_extraction_entries(extracted_memories)
 
         if not extracted_memories:
             # Save messages even if nothing extracted
@@ -2668,6 +2702,8 @@ class AsyncMemory(MemoryBase):
         except Exception as e:
             logger.error(f"Error parsing extraction response (async): {e}")
             extracted_memories = []
+
+        extracted_memories = _valid_extraction_entries(extracted_memories)
 
         if not extracted_memories:
             await asyncio.to_thread(self.db.save_messages, messages, session_scope)
