@@ -750,3 +750,10 @@ def test_build_filter_escapes_quotes(azure_ai_search_instance):
     instance, _, _ = azure_ai_search_instance
     expr = instance._build_filter_expression({"name": "O'Brien"})
     assert "name eq 'O''Brien'" in expr
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_build_filter_rejects_non_finite_floats(azure_ai_search_instance, value):
+    instance, _, _ = azure_ai_search_instance
+    with pytest.raises(ValueError, match="finite"):
+        instance._build_filter_expression({"score": value})
