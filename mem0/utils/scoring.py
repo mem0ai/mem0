@@ -51,7 +51,11 @@ def normalize_bm25(raw_score: float, midpoint: float, steepness: float) -> float
     Returns:
         Normalized score in range [0, 1].
     """
-    return 1.0 / (1.0 + math.exp(-steepness * (raw_score - midpoint)))
+    z = steepness * (raw_score - midpoint)
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    exp_z = math.exp(z)
+    return exp_z / (1.0 + exp_z)
 
 
 ENTITY_BOOST_WEIGHT = 0.5
