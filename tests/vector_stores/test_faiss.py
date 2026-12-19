@@ -785,3 +785,52 @@ class TestCosineNormalization:
 
             assert results[0].id == "x"
             assert results[0].score == pytest.approx(1.0, abs=1e-5)
+
+
+class TestCreateColDistanceOverride:
+    """create_col(distance=...) must also drive normalization and score parsing.
+
+    The override used to change only the index type, leaving the instance's
+    metric (and therefore ``_should_normalize`` and ``_parse_output``) on the
+    constructor-time value.
+    """
+
+    def test_create_col_cosine_override_updates_strategy(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = FAISS(
+                collection_name="override_col",
+                path=os.path.join(temp_dir, "override"),
+                distance_strategy="euclidean",
+                embedding_model_dims=2,
+            )
+
+            store.create_col("override_col", distance="cosine")
+
+            assert store.distance_strategy == "cosine"
+            assert store.col_info()["distance"] == "cosine"
+            assert store._should_normalize()
+
+    def test_create_col_cosine_override_scores_as_cosine(self):
+        # Same vectors as the constructor-time cosine test. Without applying
+        # the override, the inner-product index is scored as euclidean
+        # (1 / (1 + raw), no normalization) instead of cosine.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = FAISS(
+                collection_name="override_col2",
+                path=os.path.join(temp_dir, "override2"),
+                distance_strategy="euclidean",
+                embedding_model_dims=2,
+            )
+            store.create_col("override_col2", distance="cosine")
+
+            store.insert(
+                vectors=[[0.1, 0.0], [0.5, 0.5]],
+                payloads=[{"name": "A"}, {"name": "B"}],
+                ids=["A", "B"],
+            )
+
+            results = store.search(query="", vectors=[1.0, 0.0], top_k=2)
+
+            assert [r.id for r in results] == ["A", "B"]
+            assert results[0].score == pytest.approx(1.0, abs=1e-5)
+            assert results[1].score == pytest.approx(0.70710677, abs=1e-5)
