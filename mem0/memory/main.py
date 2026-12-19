@@ -1584,29 +1584,18 @@ class Memory(MemoryBase):
                 if not isinstance(value, list):
                     raise ValueError("AND operator requires a list of conditions")
                 for condition in value:
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(processed_filters, process_condition(sub_key, sub_value))
+                    merge_filters(processed_filters, self._process_metadata_filters(condition))
             elif key == "OR":
                 # Logical OR: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
                     raise ValueError("OR operator requires a non-empty list of conditions")
                 # Store OR conditions in a way that vector stores can interpret
-                processed_filters["$or"] = []
-                for condition in value:
-                    or_condition = {}
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(or_condition, process_condition(sub_key, sub_value))
-                    processed_filters["$or"].append(or_condition)
+                processed_filters["$or"] = [self._process_metadata_filters(condition) for condition in value]
             elif key == "NOT":
                 # Logical NOT: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
                     raise ValueError("NOT operator requires a non-empty list of conditions")
-                processed_filters["$not"] = []
-                for condition in value:
-                    not_condition = {}
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(not_condition, process_condition(sub_key, sub_value))
-                    processed_filters["$not"].append(not_condition)
+                processed_filters["$not"] = [self._process_metadata_filters(condition) for condition in value]
             else:
                 merge_filters(processed_filters, process_condition(key, value))
 
@@ -3274,29 +3263,18 @@ class AsyncMemory(MemoryBase):
                 if not isinstance(value, list):
                     raise ValueError("AND operator requires a list of conditions")
                 for condition in value:
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(processed_filters, process_condition(sub_key, sub_value))
+                    merge_filters(processed_filters, self._process_metadata_filters(condition))
             elif key == "OR":
                 # Logical OR: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
                     raise ValueError("OR operator requires a non-empty list of conditions")
                 # Store OR conditions in a way that vector stores can interpret
-                processed_filters["$or"] = []
-                for condition in value:
-                    or_condition = {}
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(or_condition, process_condition(sub_key, sub_value))
-                    processed_filters["$or"].append(or_condition)
+                processed_filters["$or"] = [self._process_metadata_filters(condition) for condition in value]
             elif key == "NOT":
                 # Logical NOT: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
                     raise ValueError("NOT operator requires a non-empty list of conditions")
-                processed_filters["$not"] = []
-                for condition in value:
-                    not_condition = {}
-                    for sub_key, sub_value in condition.items():
-                        merge_filters(not_condition, process_condition(sub_key, sub_value))
-                    processed_filters["$not"].append(not_condition)
+                processed_filters["$not"] = [self._process_metadata_filters(condition) for condition in value]
             else:
                 merge_filters(processed_filters, process_condition(key, value))
 
