@@ -42,6 +42,24 @@ def test_openai_llm_base_url():
     assert str(llm.client.base_url) == config_base_url + "/"
 
 
+def test_openai_llm_forwards_default_headers():
+    with patch("mem0.llms.openai.OpenAI") as mock_openai:
+        config = OpenAIConfig(
+            model="gpt-4.1-nano-2025-04-14",
+            api_key="api_key",
+            default_headers={"x-opencode-session": "session-1"},
+        )
+        OpenAILLM(config)
+        assert mock_openai.call_args.kwargs["default_headers"] == {"x-opencode-session": "session-1"}
+
+
+def test_openai_llm_default_headers_default_to_none():
+    with patch("mem0.llms.openai.OpenAI") as mock_openai:
+        config = OpenAIConfig(model="gpt-4.1-nano-2025-04-14", api_key="api_key")
+        OpenAILLM(config)
+        assert mock_openai.call_args.kwargs["default_headers"] is None
+
+
 def test_generate_response_without_tools(mock_openai_client):
     config = OpenAIConfig(model="gpt-4.1-nano-2025-04-14", temperature=0.7, max_tokens=100, top_p=1.0)
     llm = OpenAILLM(config)

@@ -1,4 +1,4 @@
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from mem0.configs.llms.base import BaseLlmConfig
 
@@ -25,6 +25,7 @@ class OpenAIConfig(BaseLlmConfig):
         is_reasoning_model: Optional[bool] = None,
         # OpenAI-specific parameters
         openai_base_url: Optional[str] = None,
+        default_headers: Optional[Dict[str, str]] = None,
         models: Optional[List[str]] = None,
         route: Optional[str] = "fallback",
         openrouter_base_url: Optional[str] = None,
@@ -52,6 +53,7 @@ class OpenAIConfig(BaseLlmConfig):
                 None (default) uses the name-based heuristic. Set True to drop
                 max_tokens/temperature, or False to force standard params.
             openai_base_url: OpenAI API base URL, defaults to None
+            default_headers: Extra headers sent with every OpenAI request, defaults to None
             models: List of models for OpenRouter, defaults to None
             route: OpenRouter route strategy, defaults to "fallback"
             openrouter_base_url: OpenRouter base URL, defaults to None
@@ -81,6 +83,7 @@ class OpenAIConfig(BaseLlmConfig):
 
         # OpenAI-specific parameters
         self.openai_base_url = openai_base_url
+        self.default_headers = default_headers
         self.models = models
         self.route = route
         self.openrouter_base_url = openrouter_base_url
