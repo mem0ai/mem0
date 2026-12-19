@@ -44,6 +44,21 @@ class TestExtractScore:
         # A distractor integer before the score must not be picked up.
         assert reranker._extract_score("Confidence 100%. Relevance: 0.1") == 0.1
 
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("5e-2", 0.05),
+            ("1e-3", 0.001),
+            ("9.5e-1", 0.95),
+            ("Score: 5E-2", 0.05),
+            (".05", 0.05),
+        ],
+    )
+    def test_scientific_and_leading_dot_scores(self, reranker, text, expected):
+        # The exponent belongs to the number: parsing "5e-2" as the integer 5
+        # clamps it to 1.0 and can invert the ranking (see #7880).
+        assert reranker._extract_score(text) == expected
+
 
 class TestRerank:
     def test_empty_documents(self, mock_llm):
@@ -78,6 +93,19 @@ class TestRerank:
 
         result = reranker.rerank("query", docs, top_k=2)
         assert len(result) == 2
+
+    def test_scientific_notation_score_does_not_invert_ranking(self, mock_llm):
+        # "5e-2" is 0.05, not 1.0: the low-relevance doc must not win top_k=1.
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = ["5e-2", "0.9"]
+
+        reranker = LLMReranker({"provider": "openai"})
+        docs = [{"memory": "irrelevant"}, {"memory": "relevant"}]
+
+        result = reranker.rerank("query", docs, top_k=1)
+
+        assert result[0]["memory"] == "relevant"
+        assert result[0]["rerank_score"] == 0.9
 
     def test_config_top_k_used_when_arg_not_provided(self, mock_llm):
         _, mock_llm_instance = mock_llm
