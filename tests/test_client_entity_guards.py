@@ -77,6 +77,50 @@ class TestDeleteAllBlankEntityIds:
         assert "'*'" in message
 
 
+class TestDeleteAllRequiresEntityId:
+    def test_sync_raises_without_http_call(self, sync_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            sync_client.delete_all()
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_async_raises_without_http_call(self, async_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            asyncio.run(async_client.delete_all())
+
+        async_client.async_client.delete.assert_not_called()
+
+    def test_sync_metadata_only_raises_without_http_call(self, sync_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            sync_client.delete_all(metadata={"tier": "gold"})
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_async_metadata_only_raises_without_http_call(self, async_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            asyncio.run(async_client.delete_all(metadata={"tier": "gold"}))
+
+        async_client.async_client.delete.assert_not_called()
+
+    def test_sync_explicit_none_id_raises_without_http_call(self, sync_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            sync_client.delete_all(user_id=None)
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_typed_options_without_ids_raises(self, sync_client):
+        with pytest.raises(ValueError, match="entity ID"):
+            sync_client.delete_all(DeleteAllMemoryOptions())
+
+        sync_client.client.delete.assert_not_called()
+
+    def test_error_explains_the_wildcard(self, sync_client):
+        with pytest.raises(ValueError) as exc_info:
+            sync_client.delete_all()
+
+        assert "'*'" in str(exc_info.value)
+
+
 class TestDeleteAllValidInputs:
     def test_sync_sends_entity_id_as_query_param(self, sync_client):
         sync_client.delete_all(user_id="u1")
