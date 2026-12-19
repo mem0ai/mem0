@@ -91,11 +91,18 @@ class LLMReranker(BaseReranker):
     # Maximum character length for query and document inputs to prevent prompt flooding.
     _MAX_INPUT_LEN = 4000
 
+    # A whole numeric literal: optional sign, integer/decimal/leading-dot mantissa,
+    # optional exponent. Matching the exponent is what keeps "5e-2" from being read
+    # as the integer 5 (and "9.5e-1" as 9.5).
+    _SCORE_PATTERN = r'-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+
     def _extract_score(self, response_text: str) -> float:
         """Extract numerical score from LLM response."""
-        # Prefer a decimal, fall back to an integer, then clamp: out-of-range outputs
-        # like "2.0"/"5" become 1.0 instead of being mis-parsed into a stray 0/1 digit.
-        matches = re.findall(r'-?\d+\.\d+', response_text) or re.findall(r'-?\d+', response_text)
+        matches = re.findall(self._SCORE_PATTERN, response_text)
+        # Prefer a non-integer spelling, then clamp: out-of-range outputs like
+        # "2.0"/"5" become 1.0 instead of being mis-parsed into a stray 0/1 digit.
+        fractional = [m for m in matches if "." in m or "e" in m.lower()]
+        matches = fractional or matches
 
         if matches:
             score = float(matches[0])
