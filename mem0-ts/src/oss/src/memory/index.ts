@@ -178,8 +178,12 @@ function validateAndTrimEntityId(
   return trimmed;
 }
 
-const MAX_ENTITY_BATCH = 256;
-const MAX_ENTITY_GETS = 8;
+const MIN_SEARCH_CANDIDATES = 60;
+const ENTITY_READ_CONCURRENCY = 4;
+
+function hasMemoryText(payload?: Record<string, any>): boolean {
+  return typeof payload?.data === "string" && payload.data.trim().length > 0;
+}
 
 /**
  * Validates search parameters.
@@ -1374,21 +1378,25 @@ export class Memory {
     )
       return [];
 
-    const hits = await Promise.allSettled(
-      ids.slice(0, MAX_ENTITY_GETS).map(async (id) => this.vectorStore.get(id)),
-    );
+    // Bound simultaneous requests even when the caller asks for a large page.
     const memories: VectorStoreResult[] = [];
-    hits.forEach((hit, index) => {
-      if (hit.status !== "fulfilled") return;
-      const memory = hit.value;
-      if (
-        memory &&
-        String(memory.id) === ids[index] &&
-        entries.every(([key, value]) => memory.payload?.[key] === value)
-      ) {
-        memories.push(memory);
-      }
-    });
+    for (let start = 0; start < ids.length; start += ENTITY_READ_CONCURRENCY) {
+      const batchIds = ids.slice(start, start + ENTITY_READ_CONCURRENCY);
+      const results = await Promise.allSettled(
+        batchIds.map(async (id) => this.vectorStore.get(id)),
+      );
+      results.forEach((result, index) => {
+        if (result.status !== "fulfilled") return;
+        const memory = result.value;
+        if (
+          memory &&
+          String(memory.id) === batchIds[index] &&
+          entries.every(([key, value]) => memory.payload?.[key] === value)
+        ) {
+          memories.push(memory);
+        }
+      });
+    }
     return memories;
   }
 
@@ -1493,7 +1501,7 @@ export class Memory {
     const queryEmbedding = await this.embedder.embed(query, "search");
 
     // Step 3: Semantic search (over-fetch for scoring pool)
-    const internalLimit = Math.max(topK * 4, 60);
+    const internalLimit = Math.max(topK * 4, MIN_SEARCH_CANDIDATES);
     const semanticResults = await this.vectorStore.search(
       queryEmbedding,
       internalLimit,
@@ -1516,11 +1524,11 @@ export class Memory {
     }
 
     // Step 5: Merge by ID, keeping dense scores separate from raw BM25.
-    const byId = new Map<string, VectorStoreResult>();
+    const candidatesById = new Map<string, VectorStoreResult>();
     for (const mem of semanticResults) {
-      if (mem.id == null || !mem.payload?.data) continue;
+      if (mem.id == null || !hasMemoryText(mem.payload)) continue;
       const id = String(mem.id);
-      if (id && !byId.has(id)) byId.set(id, mem);
+      if (id && !candidatesById.has(id)) candidatesById.set(id, mem);
     }
     const bm25Scores: Record<string, number> = Object.create(null);
     if (keywordResults) {
@@ -1533,8 +1541,8 @@ export class Memory {
           bm25Scores[id] ?? 0,
           normalizeBm25(rawScore, midpoint, steepness),
         );
-        if (!byId.has(id) && mem.payload?.data) {
-          byId.set(id, { id, payload: mem.payload });
+        if (!candidatesById.has(id) && hasMemoryText(mem.payload)) {
+          candidatesById.set(id, { id, payload: mem.payload });
         }
       }
     }
@@ -1589,7 +1597,7 @@ export class Memory {
 
               for (const match of result.value) {
                 const similarity = match.score ?? 0;
-                if (similarity < 0.5) continue;
+                if (!Number.isFinite(similarity) || similarity < 0.5) continue;
 
                 const payload = match.payload || {};
                 const linkedMemoryIds = payload.linkedMemoryIds ?? [];
@@ -1620,39 +1628,39 @@ export class Memory {
     }
 
     // Step 7: Bound entity fan-out and break ties independently of store order.
-    const missingIds = Object.keys(entityBoosts)
+    // A batch uses the search window. Each point read costs one request.
+    const rescueLimit = this.vectorStore.getByIds
+      ? internalLimit
+      : Math.min(topK, MIN_SEARCH_CANDIDATES);
+    const missingCandidateIds = Object.keys(entityBoosts)
       .filter((id) => {
         const boost = entityBoosts[id];
-        return (
-          !byId.has(id) &&
-          Number.isFinite(boost) &&
-          boost > 0 &&
-          boost >= threshold
-        );
+        return !candidatesById.has(id) && boost > 0 && boost >= threshold;
       })
       .sort(
         (a, b) =>
           entityBoosts[b] - entityBoosts[a] || (a < b ? -1 : a > b ? 1 : 0),
       )
-      .slice(0, Math.min(internalLimit, MAX_ENTITY_BATCH));
-    if (missingIds.length) {
+      .slice(0, topK === 0 ? 0 : rescueLimit);
+    if (missingCandidateIds.length) {
       const linked = await this.fetchLinkedMemories(
-        missingIds,
+        missingCandidateIds,
         effectiveFilters,
       );
       const payloads = new Map(
         linked.map((mem) => [String(mem.id), mem.payload]),
       );
-      for (const id of missingIds) {
+      for (const id of missingCandidateIds) {
         const payload = payloads.get(id);
-        if (payload?.data) byId.set(id, { id, payload });
+        if (payload && hasMemoryText(payload))
+          candidatesById.set(id, { id, payload });
       }
     }
-    const candidates = Array.from(byId.values())
+    const candidates = Array.from(candidatesById.values())
       .filter((mem) => showExpired || !payloadIsExpired(mem.payload))
       .map((mem) => ({
         id: String(mem.id),
-        score: mem.score ?? 0,
+        score: Number.isFinite(mem.score) ? (mem.score ?? 0) : 0,
         payload: mem.payload,
       }));
 

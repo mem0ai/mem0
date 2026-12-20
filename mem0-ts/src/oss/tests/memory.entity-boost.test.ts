@@ -153,9 +153,36 @@ describe("Entity boost parallelism (#5214)", () => {
     expect(get).not.toHaveBeenCalled();
     const { results } = await memory.search("Alice Chen", {
       filters: { user_id: "alice" },
+      topK: 6,
     });
-    expect(results.map((hit) => hit.id)).toEqual(ids.slice(3, 8));
-    expect(get).toHaveBeenCalledTimes(8);
+    expect(results.map((hit) => hit.id)).toEqual(ids.slice(3, 6));
+    expect(get).toHaveBeenCalledTimes(6);
+  });
+
+  it("ignores non-finite entity scores and malformed linked text", async () => {
+    const m = memory as any;
+    await m._ensureInitialized();
+    m._entityStore = {
+      search: jest
+        .fn()
+        .mockResolvedValue([
+          makeMatch("bad", Infinity, ["known"]),
+          makeMatch("good", 0.8, ["known", "invalid", "blank"]),
+        ]),
+    };
+    m.vectorStore.search = jest.fn().mockResolvedValue([
+      { id: "known", payload: { data: "known" }, score: 0.2 },
+      { id: "broken", payload: { data: "broken" }, score: NaN },
+    ]);
+    m.vectorStore.getByIds = jest.fn().mockResolvedValue([
+      { id: "invalid", payload: { data: 1 } },
+      { id: "blank", payload: { data: "   " } },
+    ]);
+    const { results } = await memory.search("Alice Chen", {
+      filters: { user_id: "alice" },
+    });
+    expect(results.map((result) => result.id)).toEqual(["known"]);
+    expect(results[0].score).toBeCloseTo((0.2 + 0.4 / 1.004) / 1.5);
   });
 
   it("should use Promise.allSettled for concurrent entity searches", async () => {

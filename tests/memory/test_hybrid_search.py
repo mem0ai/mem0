@@ -119,7 +119,7 @@ async def test_entity_budget_excludes_known_ids_and_preserves_hits_on_failure(me
     mocker.patch.object(
         store, "keyword_search", return_value=[{"id": "kw", "payload": dict(scope, data="kw"), "score": 10}]
     )
-    boosts = {f"{i:03}": 0.3 for i in reversed(range(300))}
+    boosts = {f"{i:03}": 0.3 for i in reversed(range(450))}
     boosts.update(known=0.5, kw=0.5, strong=0.4)
     method = "_compute_entity_boosts_async" if isinstance(memory, AsyncMemory) else "_compute_entity_boosts"
     mocker.patch.object(memory, method, return_value=boosts)
@@ -128,7 +128,7 @@ async def test_entity_budget_excludes_known_ids_and_preserves_hits_on_failure(me
 
     hits = await search(memory, filters=scope, top_k=100)
     assert [hit["id"] for hit in hits] == ["kw", "known"]
-    batch.assert_called_once_with(["strong"] + [f"{i:03}" for i in range(255)], filters=scope)
+    batch.assert_called_once_with(["strong"] + [f"{i:03}" for i in range(399)], filters=scope)
     get.assert_not_called()
 
 
@@ -136,7 +136,7 @@ async def test_entity_budget_excludes_known_ids_and_preserves_hits_on_failure(me
 async def test_single_id_fallback_is_bounded_and_fails_closed(memory, mocker):
     store = memory.vector_store
     mocker.patch.object(store, "get_by_ids", None)
-    ids = [str(i) for i in range(10)]
+    ids = [str(i) for i in range(70)]
     memory.entity_store.insert(
         vectors=[[1.0, 0.0]], ids=[str(uuid4())], payloads=[dict(user_id="u", data="Alice", linked_memory_ids=ids)]
     )
@@ -149,8 +149,85 @@ async def test_single_id_fallback_is_bounded_and_fails_closed(memory, mocker):
         return {"id": vector_id, "payload": dict(data="linked", user_id="other" if vector_id == "2" else "u", tier=1)}
 
     lookup = mocker.patch.object(store, "get", side_effect=get)
-    assert await search(memory, filters={"user_id": "u", "tier": {"gte": 1}}) == []
+    assert await search(memory, filters={"user_id": "u", "tier": {"gte": 1}}, threshold=0.01) == []
     lookup.assert_not_called()
-    hits = await search(memory, filters={"user_id": "u", "tier": 1})
-    assert [hit["id"] for hit in hits] == ids[3:8]
-    assert lookup.call_count == 8
+    for top_k, expected_reads in [(6, 6), (100, 60)]:
+        lookup.reset_mock()
+        results = await search(memory, filters={"user_id": "u", "tier": 1}, top_k=top_k, threshold=0.01)
+        selected = sorted(ids)[:expected_reads]
+        assert [result["id"] for result in results] == [
+            memory_id for memory_id in selected if memory_id not in {"0", "1", "2"}
+        ]
+        assert lookup.call_count == expected_reads
+
+
+@pytest.mark.asyncio
+async def test_nonfinite_similarity_does_not_override_valid_search_signals(memory, mocker):
+    scope = {"user_id": "u"}
+    mocker.patch.object(
+        memory.vector_store,
+        "search",
+        return_value=[
+            SimpleNamespace(id="known", payload=dict(scope, data="known"), score=0.2),
+            SimpleNamespace(id="bad", payload=dict(scope, data="bad"), score=float("nan")),
+        ],
+    )
+    mocker.patch.object(
+        memory.entity_store,
+        "search",
+        return_value=[
+            SimpleNamespace(score=score, payload={"linked_memory_ids": ["known", "missing"]})
+            for score in (float("inf"), float("nan"))
+        ]
+        + [SimpleNamespace(score=0.8, payload={"linked_memory_ids": ["known"]})],
+    )
+    batch = mocker.spy(memory.vector_store, "get_by_ids")
+
+    results = await search(memory, filters=scope)
+    assert [result["id"] for result in results] == ["known"]
+    assert results[0]["score_details"]["entity_boost"] == pytest.approx(0.4)
+    batch.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("actual", "expected"), [(True, 1), (0, False), (False, 0.0), (1.0, True)])
+async def test_point_reads_distinguish_boolean_and_numeric_metadata(memory, mocker, actual, expected):
+    scope = {"user_id": "u"}
+    # Exercise a store with only point reads, independent of Qdrant's filter types.
+    mocker.patch.object(memory.vector_store, "search", return_value=[])
+    mocker.patch.object(memory.vector_store, "keyword_search", return_value=None)
+    mocker.patch.object(memory.vector_store, "get_by_ids", None)
+    mocker.patch.object(
+        memory.entity_store,
+        "search",
+        return_value=[SimpleNamespace(score=1, payload={"linked_memory_ids": ["wrong", "valid"]})],
+    )
+
+    def get(vector_id):
+        tier = actual if vector_id == "wrong" else expected
+        return {"id": vector_id, "payload": dict(scope, data=vector_id, tier=tier)}
+
+    mocker.patch.object(memory.vector_store, "get", side_effect=get)
+    results = await search(memory, filters=dict(scope, tier=expected))
+    assert [result["id"] for result in results] == ["valid"]
+
+
+@pytest.mark.asyncio
+async def test_malformed_linked_payloads_do_not_displace_valid_memories(memory, mocker):
+    scope = {"user_id": "u"}
+    ids = ["blank", "invalid", "number", "valid"]
+    mocker.patch.object(
+        memory.entity_store, "search", return_value=[SimpleNamespace(score=1, payload={"linked_memory_ids": ids})]
+    )
+    mocker.patch.object(
+        memory.vector_store,
+        "get_by_ids",
+        return_value=[
+            {"id": "invalid", "payload": ["malformed"]},
+            {"id": "number", "payload": dict(scope, data=123)},
+            {"id": "blank", "payload": dict(scope, data="   ")},
+            {"id": "valid", "payload": dict(scope, data="eligible")},
+        ],
+    )
+    results = await search(memory, filters=scope, top_k=1)
+    assert [result["memory"] for result in results] == ["eligible"]

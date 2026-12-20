@@ -465,7 +465,9 @@ class PGVector(VectorStoreBase):
                 sql.SQL("SELECT id, payload FROM {} WHERE " + " AND ".join(conditions)).format(self._col()),
                 (ids, *params),
             )
-            return [OutputData(id=str(mid), score=None, payload=payload) for mid, payload in cur.fetchall()]
+            return [
+                OutputData(id=str(memory_id), score=None, payload=payload) for memory_id, payload in cur.fetchall()
+            ]
 
     def get(self, vector_id: str) -> OutputData:
         """

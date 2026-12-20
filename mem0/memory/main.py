@@ -454,92 +454,178 @@ def _payload_is_expired(payload: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
-_MAX_ENTITY_BATCH = 256
-_MAX_ENTITY_GETS = 8
+_MIN_SEARCH_CANDIDATES = 60
+_ENTITY_SEARCH_WORKERS = 4
 
 
-def _search_hit(hit):
-    """Read both dictionary hits and provider records, including unscored ID reads."""
-    if isinstance(hit, dict):
-        memory_id, payload, score = hit.get("id"), hit.get("payload"), hit.get("score")
+def _normalize_search_result(result):
+    """Return a string memory ID, payload and numeric score for a single vector store result.
+
+    Providers return dictionaries or records. A direct ID lookup has no similarity
+    score, so it contributes zero to the semantic part of the ranking.
+    """
+    if isinstance(result, dict):
+        memory_id = result.get("id")
+        payload = result.get("payload")
+        score = result.get("score")
     else:
-        memory_id = getattr(hit, "id", None)
-        payload = getattr(hit, "payload", None)
-        score = getattr(hit, "score", None)
-    return (str(memory_id) if memory_id is not None else "", payload or {}, score or 0.0)
+        memory_id = getattr(result, "id", None)
+        payload = getattr(result, "payload", None)
+        score = getattr(result, "score", None)
+
+    if not isinstance(payload, dict):
+        payload = {}
+    if score is None or not math.isfinite(score):
+        score = 0.0
+    normalized_id = str(memory_id) if memory_id is not None else ""
+    return normalized_id, payload, score
 
 
-def _hybrid_candidates(semantic_results, keyword_results, query, lemmatized):
-    """Keep one payload per ID and keep keyword scores out of the semantic score field."""
-    candidates = {}
-    bm25_scores = {}
-    for hit in semantic_results:
-        memory_id, payload, score = _search_hit(hit)
-        if memory_id and memory_id not in candidates and payload.get("data"):
-            candidates[memory_id] = {"id": memory_id, "score": score, "payload": payload}
+def _has_memory_text(payload):
+    """Only memories with nonblank text can occupy a place in the final top K."""
+    data = payload.get("data")
+    return isinstance(data, str) and bool(data.strip())
 
-    if keyword_results:
-        midpoint, steepness = get_bm25_params(query, lemmatized=lemmatized)
-        for hit in keyword_results:
-            memory_id, payload, raw_score = _search_hit(hit)
-            if not memory_id or raw_score <= 0 or not math.isfinite(raw_score):
+
+def _build_hybrid_candidates(semantic_results, keyword_results, query, lemmatized_query):
+    """Merge results by memory ID and return the candidates and whether BM25 was active.
+
+    Prefer the semantic payload when both searches found a memory. Record BM25
+    activity before expiration filtering to preserve the query-wide score divisor.
+    """
+    candidates_by_id = {}
+    for semantic_result in semantic_results:
+        memory_id, payload, semantic_score = _normalize_search_result(semantic_result)
+        if memory_id and memory_id not in candidates_by_id and _has_memory_text(payload):
+            candidates_by_id[memory_id] = {"payload": payload, "semantic_score": semantic_score, "bm25_score": 0.0}
+
+    if not keyword_results:
+        return candidates_by_id, False
+
+    has_bm25 = False
+    midpoint, steepness = get_bm25_params(query, lemmatized=lemmatized_query)
+    for keyword_result in keyword_results:
+        memory_id, payload, raw_score = _normalize_search_result(keyword_result)
+        if not memory_id or raw_score <= 0:
+            continue
+        has_bm25 = True
+        if memory_id not in candidates_by_id:
+            if not _has_memory_text(payload):
                 continue
-            score = normalize_bm25(raw_score, midpoint, steepness)
-            bm25_scores[memory_id] = max(bm25_scores.get(memory_id, 0.0), score)
-            if memory_id not in candidates and payload.get("data"):
-                candidates[memory_id] = {"id": memory_id, "score": 0.0, "payload": payload}
-    return candidates, bm25_scores
+            # A raw keyword score must never double as a semantic similarity.
+            candidates_by_id[memory_id] = {"payload": payload, "semantic_score": 0.0, "bm25_score": 0.0}
+
+        candidate = candidates_by_id[memory_id]
+        bm25_score = normalize_bm25(raw_score, midpoint, steepness)
+        candidate["bm25_score"] = max(candidate["bm25_score"], bm25_score)
+
+    return candidates_by_id, has_bm25
 
 
-def _entity_rescue_ids(candidates, boosts, threshold, limit):
-    # An absent candidate needs a qualifying boost on its own. Bound fan-out
-    # independently of top_k and break ties consistently across stores.
-    missing = (
-        mid
-        for mid, boost in boosts.items()
-        if mid not in candidates and math.isfinite(boost) and boost > 0 and boost >= threshold
+def _update_entity_boosts(memory_boosts, entity_matches):
+    """Accumulate the strongest valid entity boost for each linked memory."""
+    for entity_match in entity_matches:
+        # Normalize non-finite similarities before they can affect any linked memory.
+        _, payload, similarity = _normalize_search_result(entity_match)
+        if similarity < 0.5:
+            continue
+
+        linked_memory_ids = payload.get("linked_memory_ids", [])
+        if not isinstance(linked_memory_ids, list) or not linked_memory_ids:
+            continue
+
+        # Discount entities linked to many memories, which are less specific to the query.
+        memory_count_weight = 1.0 / (1.0 + 0.001 * ((len(linked_memory_ids) - 1) ** 2))
+        boost = similarity * ENTITY_BOOST_WEIGHT * memory_count_weight
+        for memory_id in linked_memory_ids:
+            if memory_id:
+                memory_key = str(memory_id)
+                memory_boosts[memory_key] = max(memory_boosts.get(memory_key, 0.0), boost)
+
+
+def _select_entity_rescue_ids(store, candidates_by_id, entity_boosts, threshold, top_k, internal_limit):
+    """Select missing memory IDs by descending boost, breaking ties by memory ID.
+
+    A memory absent from both searches must qualify on its entity boost alone.
+    Exclude known IDs before applying the limit so they consume no lookup budget.
+    """
+    if not entity_boosts or not top_k:
+        return []
+
+    # A batch uses the same window as keyword and semantic search. Each point read
+    # costs a request, so fetch at most top_k IDs, capped at one minimum search window.
+    limit = internal_limit
+    if not callable(getattr(store, "get_by_ids", None)):
+        limit = min(top_k, _MIN_SEARCH_CANDIDATES)
+
+    eligible_ids = (
+        memory_id
+        for memory_id, boost in entity_boosts.items()
+        if memory_id not in candidates_by_id and boost > 0 and boost >= threshold
     )
-    return heapq.nsmallest(min(limit, _MAX_ENTITY_BATCH), missing, key=lambda mid: (-boosts[mid], mid))
+    return heapq.nsmallest(limit, eligible_ids, key=lambda memory_id: (-entity_boosts[memory_id], memory_id))
 
 
-def _get_linked_by_equality(store, ids, filters):
-    """Single-ID reads can only safely reproduce simple equality filters."""
+def _matches_scalar_filter(actual, expected):
+    """Keep booleans distinct from numbers while allowing equivalent integers and floats."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return actual is expected
+    return actual == expected
+
+
+def _get_linked_by_equality(store, memory_ids, filters):
+    """Read individual memories only when every filter can be checked by scalar equality."""
+    # Range, logical, nested and wildcard filters require the store's filter implementation.
     if any(
         not isinstance(value, (str, int, float, bool)) or value == "*" or "." in key or key.startswith("$")
         for key, value in filters.items()
     ):
         return []
 
-    def fetch(mid):
+    def fetch_matching_memory(memory_id):
         try:
-            hit = store.get(vector_id=mid)
-            hit_id, payload, _ = _search_hit(hit)
-            if hit_id == mid and all(payload.get(key) == value for key, value in filters.items()):
-                return hit
+            result = store.get(vector_id=memory_id)
+            result_id, payload, _ = _normalize_search_result(result)
+            if result_id == memory_id and all(
+                _matches_scalar_filter(payload.get(key), value) for key, value in filters.items()
+            ):
+                return result
         except Exception:
             logger.warning("Failed to retrieve an entity-linked memory", exc_info=True)
         return None
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        return [hit for hit in pool.map(fetch, ids[:_MAX_ENTITY_GETS]) if hit is not None]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=_ENTITY_SEARCH_WORKERS) as pool:
+        return [result for result in pool.map(fetch_matching_memory, memory_ids) if result is not None]
 
 
-def _fetch_linked_memories(store, ids, filters):
-    """Entity scope alone cannot authorize a memory. Reapply the full search filter."""
+def _fetch_linked_memories(store, memory_ids, filters):
+    """Return entity-only candidates keyed by ID after applying the full memory filters.
+
+    Entity search checks only user, agent and run scope. The memory store must
+    also enforce the caller's metadata predicates before a linked record can rank.
+    """
     batch_get = getattr(store, "get_by_ids", None)
     try:
-        hits = batch_get(ids, filters=filters) if callable(batch_get) else _get_linked_by_equality(store, ids, filters)
-        payloads = {}
-        for hit in hits:
-            mid, payload, _ = _search_hit(hit)
-            if payload.get("data"):
-                payloads[mid] = payload
+        if callable(batch_get):
+            results = batch_get(memory_ids, filters=filters)
+        else:
+            results = _get_linked_by_equality(store, memory_ids, filters)
+
+        payloads_by_id = {}
+        for result in results:
+            memory_id, payload, _ = _normalize_search_result(result)
+            if _has_memory_text(payload):
+                payloads_by_id[memory_id] = payload
     except Exception:
         logger.warning("Failed to retrieve entity-linked memories", exc_info=True)
-        return []
+        return {}
 
-    # Ignore unrequested IDs and restore boost order for ties.
-    return [{"id": mid, "score": 0.0, "payload": payloads[mid]} for mid in ids if mid in payloads]
+    # Ignore unrequested records and restore the order used to break score ties.
+    return {
+        memory_id: {"payload": payloads_by_id[memory_id], "semantic_score": 0.0, "bm25_score": 0.0}
+        for memory_id in memory_ids
+        if memory_id in payloads_by_id
+    }
 
 
 setup_config()
@@ -1743,7 +1829,7 @@ class Memory(MemoryBase):
         embeddings = self.embedding_model.embed(query, "search")
 
         # Step 3: Semantic search (over-fetch for scoring pool)
-        internal_limit = max(limit * 4, 60)
+        internal_limit = max(limit * 4, _MIN_SEARCH_CANDIDATES)
         semantic_results = self.vector_store.search(
             query=query, vectors=embeddings, top_k=internal_limit, filters=filters
         )
@@ -1754,7 +1840,9 @@ class Memory(MemoryBase):
         )
 
         # Step 5: Merge semantic and keyword hits before ranking
-        by_id, bm25_scores = _hybrid_candidates(semantic_results, keyword_results, query, query_lemmatized)
+        candidates_by_id, has_bm25 = _build_hybrid_candidates(
+            semantic_results, keyword_results, query, query_lemmatized
+        )
 
         # Step 6: Compute entity boosts
         entity_boosts = {}
@@ -1762,18 +1850,24 @@ class Memory(MemoryBase):
             entity_boosts = self._compute_entity_boosts(query_entities, filters)
 
         # Step 7: Fetch only qualifying entity links absent from both result sets
-        candidates = list(by_id.values())
-        missing_ids = _entity_rescue_ids(by_id, entity_boosts, threshold, internal_limit)
-        if missing_ids:
-            linked = _fetch_linked_memories(self.vector_store, missing_ids, filters)
-            candidates.extend(linked)
+        missing_candidate_ids = _select_entity_rescue_ids(
+            self.vector_store, candidates_by_id, entity_boosts, threshold, limit, internal_limit
+        )
+        if missing_candidate_ids:
+            linked_candidates = _fetch_linked_memories(self.vector_store, missing_candidate_ids, filters)
+            candidates_by_id.update(linked_candidates)
+
         if not show_expired:
-            candidates = [hit for hit in candidates if not _payload_is_expired(hit["payload"])]
+            candidates_by_id = {
+                memory_id: candidate
+                for memory_id, candidate in candidates_by_id.items()
+                if not _payload_is_expired(candidate["payload"])
+            }
 
         # Step 8: Score and rank
         scored_results = score_and_rank(
-            semantic_results=candidates,
-            bm25_scores=bm25_scores,
+            candidates_by_id=candidates_by_id,
+            has_bm25=has_bm25,
             entity_boosts=entity_boosts,
             threshold=threshold,
             top_k=limit,
@@ -1869,7 +1963,7 @@ class Memory(MemoryBase):
                     query=entity_text, vectors=embedding, top_k=500, filters=search_filters
                 )
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=_ENTITY_SEARCH_WORKERS) as pool:
                 futures = {
                     pool.submit(_search_entity, text, emb): text
                     for text, emb in zip(entity_texts, embeddings)
@@ -1882,24 +1976,7 @@ class Memory(MemoryBase):
                         logger.warning("Entity boost search failed for one entity: %s", e)
                         continue
 
-                    for match in matches:
-                        similarity = match.score if hasattr(match, 'score') else 0.0
-                        if similarity < 0.5:
-                            continue
-
-                        payload = match.payload if hasattr(match, 'payload') else {}
-                        linked_memory_ids = payload.get("linked_memory_ids", [])
-                        if not isinstance(linked_memory_ids, list):
-                            continue
-
-                        num_linked = max(len(linked_memory_ids), 1)
-                        memory_count_weight = 1.0 / (1.0 + 0.001 * ((num_linked - 1) ** 2))
-                        boost = similarity * ENTITY_BOOST_WEIGHT * memory_count_weight
-
-                        for memory_id in linked_memory_ids:
-                            if memory_id:
-                                memory_key = str(memory_id)
-                                memory_boosts[memory_key] = max(memory_boosts.get(memory_key, 0.0), boost)
+                    _update_entity_boosts(memory_boosts, matches)
 
         except Exception as e:
             logger.warning(f"Entity boost computation failed: {e}")
@@ -3421,7 +3498,7 @@ class AsyncMemory(MemoryBase):
         embeddings = await asyncio.to_thread(self.embedding_model.embed, query, "search")
 
         # Step 3: Semantic search (over-fetch)
-        internal_limit = max(limit * 4, 60)
+        internal_limit = max(limit * 4, _MIN_SEARCH_CANDIDATES)
         semantic_results = await asyncio.to_thread(
             self.vector_store.search, query=query, vectors=embeddings, top_k=internal_limit, filters=filters
         )
@@ -3432,7 +3509,9 @@ class AsyncMemory(MemoryBase):
         )
 
         # Step 5: Merge semantic and keyword hits before ranking
-        by_id, bm25_scores = _hybrid_candidates(semantic_results, keyword_results, query, query_lemmatized)
+        candidates_by_id, has_bm25 = _build_hybrid_candidates(
+            semantic_results, keyword_results, query, query_lemmatized
+        )
 
         # Step 6: Compute entity boosts
         entity_boosts = {}
@@ -3440,18 +3519,26 @@ class AsyncMemory(MemoryBase):
             entity_boosts = await self._compute_entity_boosts_async(query_entities, filters)
 
         # Step 7: Fetch only qualifying entity links absent from both result sets
-        candidates = list(by_id.values())
-        missing_ids = _entity_rescue_ids(by_id, entity_boosts, threshold, internal_limit)
-        if missing_ids:
-            linked = await asyncio.to_thread(_fetch_linked_memories, self.vector_store, missing_ids, filters)
-            candidates.extend(linked)
+        missing_candidate_ids = _select_entity_rescue_ids(
+            self.vector_store, candidates_by_id, entity_boosts, threshold, limit, internal_limit
+        )
+        if missing_candidate_ids:
+            linked_candidates = await asyncio.to_thread(
+                _fetch_linked_memories, self.vector_store, missing_candidate_ids, filters
+            )
+            candidates_by_id.update(linked_candidates)
+
         if not show_expired:
-            candidates = [hit for hit in candidates if not _payload_is_expired(hit["payload"])]
+            candidates_by_id = {
+                memory_id: candidate
+                for memory_id, candidate in candidates_by_id.items()
+                if not _payload_is_expired(candidate["payload"])
+            }
 
         # Step 8: Score and rank
         scored_results = score_and_rank(
-            semantic_results=candidates,
-            bm25_scores=bm25_scores,
+            candidates_by_id=candidates_by_id,
+            has_bm25=has_bm25,
             entity_boosts=entity_boosts,
             threshold=threshold,
             top_k=limit,
@@ -3529,7 +3616,7 @@ class AsyncMemory(MemoryBase):
                 )
                 return memory_boosts
 
-            sem = asyncio.Semaphore(4)
+            sem = asyncio.Semaphore(_ENTITY_SEARCH_WORKERS)
 
             async def _search_entity(entity_text, embedding):
                 async with sem:
@@ -3551,24 +3638,7 @@ class AsyncMemory(MemoryBase):
                     logger.warning("Entity boost search failed for one entity: %s", matches)
                     continue
 
-                for match in matches:
-                    similarity = match.score if hasattr(match, 'score') else 0.0
-                    if similarity < 0.5:
-                        continue
-
-                    payload = match.payload if hasattr(match, 'payload') else {}
-                    linked_memory_ids = payload.get("linked_memory_ids", [])
-                    if not isinstance(linked_memory_ids, list):
-                        continue
-
-                    num_linked = max(len(linked_memory_ids), 1)
-                    memory_count_weight = 1.0 / (1.0 + 0.001 * ((num_linked - 1) ** 2))
-                    boost = similarity * ENTITY_BOOST_WEIGHT * memory_count_weight
-
-                    for memory_id in linked_memory_ids:
-                        if memory_id:
-                            memory_key = str(memory_id)
-                            memory_boosts[memory_key] = max(memory_boosts.get(memory_key, 0.0), boost)
+                _update_entity_boosts(memory_boosts, matches)
 
         except Exception as e:
             logger.warning(f"Entity boost computation failed: {e}")

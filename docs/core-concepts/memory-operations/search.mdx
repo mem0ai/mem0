@@ -178,7 +178,7 @@ Each result includes `score_details` with the semantic score, normalized BM25 sc
 
 OSS search considers semantic hits, keyword hits, and memories linked to matching entities. A memory qualifies when at least one individual signal reaches `threshold` (default `0.1`). Search ranks qualifying memories by their combined score, which can be lower than the threshold. A memory outside the semantic results contributes zero to the semantic part of its score.
 
-Entity lookups reuse the search filters and expiration settings. Qdrant, pgvector, and the TypeScript in-memory store support filtered batch lookups. Other stores can recover up to eight additional linked memories with simple equality filters. With more complex filters, those stores apply entity boosts only to memories already found by semantic or keyword search.
+Entity lookups reuse the search filters and expiration settings. Qdrant, pgvector, and the TypeScript in-memory store support filtered batch lookups. For simple equality filters, other stores look up at most one linked memory per requested result, up to 60 lookups per search. With more complex filters, those stores apply entity boosts only to memories already found by semantic or keyword search.
 
 ## Filter patterns
 

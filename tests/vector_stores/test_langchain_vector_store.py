@@ -244,8 +244,11 @@ def test_search_score_is_never_none(langchain_instance):
     assert all(r.score == 1.0 for r in results)
 
     # Verify the full pipeline does not raise TypeError
-    candidates = [{"id": r.id, "score": r.score, "payload": r.payload} for r in results]
-    ranked = score_and_rank(candidates, {}, {}, threshold=0.1, top_k=5)
+    candidates = {
+        result.id: {"semantic_score": result.score, "bm25_score": 0.0, "payload": result.payload}
+        for result in results
+    }
+    ranked = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=5)
     assert len(ranked) == 2
 
 
