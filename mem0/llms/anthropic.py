@@ -1,3 +1,4 @@
+import inspect
 import os
 from typing import Dict, List, Optional, Union
 
@@ -9,6 +10,8 @@ except ImportError:
 from mem0.configs.llms.anthropic import AnthropicConfig
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.llms.base import LLMBase
+
+_SAMPLING_PARAMS = ("temperature", "top_p")
 
 
 class AnthropicLLM(LLMBase):
@@ -94,6 +97,18 @@ class AnthropicLLM(LLMBase):
         params.update(kwargs)
         return params
 
+    def _filter_unsupported_sampling_params(self, params: Dict) -> Dict:
+        """Drop sampling parameters the installed SDK's Messages.create does not accept."""
+        try:
+            parameters = inspect.signature(self.client.messages.create).parameters
+        except (TypeError, ValueError):
+            return params
+
+        if any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values()):
+            return params
+
+        return {key: value for key, value in params.items() if key not in _SAMPLING_PARAMS or key in parameters}
+
     def generate_response(
         self,
         messages: List[Dict[str, str]],
@@ -137,6 +152,7 @@ class AnthropicLLM(LLMBase):
             params["tools"] = tools
             params["tool_choice"] = {"type": tool_choice}
 
+        params = self._filter_unsupported_sampling_params(params)
         response = self.client.messages.create(**params)
         return self._parse_response(response, tools)
 

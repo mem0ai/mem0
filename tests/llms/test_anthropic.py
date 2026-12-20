@@ -235,3 +235,52 @@ def test_enable_sampling_parameters_respects_explicit_override(mock_anthropic_cl
     call_kwargs = mock_anthropic_client.messages.create.call_args[1]
     assert "temperature" not in call_kwargs
     assert "top_p" not in call_kwargs
+
+
+def test_sampling_params_dropped_when_sdk_create_does_not_accept_them(mock_anthropic_client):
+    """The installed SDK may not accept temperature/top_p; they must not be forwarded then."""
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
+    llm = AnthropicLLM(config)
+
+    calls = {}
+
+    def create(*, model, messages, max_tokens, system=None):
+        calls.update(model=model, max_tokens=max_tokens)
+        return Mock(content=[Mock(type="text", text="Hello!")])
+
+    mock_anthropic_client.messages.create = create
+
+    assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "Hello!"
+    assert "temperature" not in calls
+
+
+def test_sampling_params_kept_when_sdk_create_accepts_them(mock_anthropic_client):
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
+    llm = AnthropicLLM(config)
+
+    calls = {}
+
+    def create(*, model, messages, max_tokens, temperature=None, system=None):
+        calls.update(temperature=temperature)
+        return Mock(content=[Mock(type="text", text="Hello!")])
+
+    mock_anthropic_client.messages.create = create
+
+    llm.generate_response([{"role": "user", "content": "Hi"}])
+    assert calls["temperature"] == 0.5
+
+
+def test_sampling_params_kept_when_sdk_create_takes_kwargs(mock_anthropic_client):
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
+    llm = AnthropicLLM(config)
+
+    calls = {}
+
+    def create(*args, **kwargs):
+        calls.update(kwargs)
+        return Mock(content=[Mock(type="text", text="Hello!")])
+
+    mock_anthropic_client.messages.create = create
+
+    llm.generate_response([{"role": "user", "content": "Hi"}])
+    assert calls["temperature"] == 0.5
