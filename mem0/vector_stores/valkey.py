@@ -499,35 +499,25 @@ class ValkeyDB(VectorStoreBase):
         try:
             key = f"{self.prefix}:{vector_id}"
 
-            # Prepare the hash data
             hash_data = {"memory_id": vector_id}
 
             if payload is not None:
-                # Default created_at when missing or None to current time
-                if not payload.get("created_at"):
-                    payload["created_at"] = datetime.now(pytz.timezone(self.timezone)).isoformat()
-
-                hash_data.update(
-                    {
-                        "hash": payload.get("hash", f"hash_{vector_id}"),  # Use a default hash if not provided
-                        "memory": payload.get("data", f"data_{vector_id}"),  # Use a default data if not provided
-                        "created_at": int(datetime.fromisoformat(payload["created_at"]).timestamp()),
-                    }
+                created_at = payload.get("created_at")
+                created = (
+                    datetime.fromisoformat(created_at) if created_at else datetime.now(pytz.timezone(self.timezone))
                 )
-
-                # Add updated_at if available
+                hash_data["hash"] = payload.get("hash", f"hash_{vector_id}")
+                hash_data["memory"] = payload.get("data", f"data_{vector_id}")
+                hash_data["created_at"] = int(created.timestamp())
                 if payload.get("updated_at"):
                     hash_data["updated_at"] = int(datetime.fromisoformat(payload["updated_at"]).timestamp())
 
-                # Add optional fields
                 for field in ["agent_id", "run_id", "user_id"]:
                     if field in payload:
                         hash_data[field] = payload[field]
 
-                # Add metadata
                 hash_data["metadata"] = json.dumps({k: v for k, v in payload.items() if k not in excluded_keys})
 
-            # Only update embedding if vector is provided
             if vector is not None:
                 hash_data["embedding"] = np.array(vector, dtype=np.float32).tobytes()
 

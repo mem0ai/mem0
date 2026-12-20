@@ -234,7 +234,8 @@ def test_update_handles_missing_created_at(valkey_db, mock_valkey_client):
     # Check that hset was called with the correct arguments
     mock_valkey_client.eval.assert_called_once()
     args, kwargs = _update_call(mock_valkey_client)
-    assert "created_at" in kwargs["mapping"]  # Should be added automatically
+    assert "created_at" in kwargs["mapping"]
+    assert "created_at" not in payload
 
 
 def test_update_with_none_vector_preserves_embedding(valkey_db, mock_valkey_client):
@@ -280,8 +281,7 @@ def test_update_with_vector_includes_embedding(valkey_db, mock_valkey_client):
 
 
 def test_update_with_vector_only_preserves_payload_fields(valkey_db, mock_valkey_client):
-    """A vector-only update must not rebuild payload-derived hash fields."""
-    vector = np.random.rand(1536).tolist()
+    vector = [0.25, 0.5, 0.75]
 
     assert valkey_db.update(vector_id="test_id", vector=vector) is True
 
