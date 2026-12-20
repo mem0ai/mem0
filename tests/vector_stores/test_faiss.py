@@ -785,3 +785,38 @@ class TestCosineNormalization:
 
             assert results[0].id == "x"
             assert results[0].score == pytest.approx(1.0, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    "initial, distance, expected_ids, expected_scores",
+    [
+        ("euclidean", "cosine", ["A", "B"], [1.0, 0.70710678]),
+        ("cosine", "euclidean", ["B", "A"], [1 / 1.5, 1 / 1.81]),
+        ("cosine", "inner_product", ["B", "A"], [0.5, 0.1]),
+    ],
+)
+def test_create_col_distance_override(tmp_path, initial, distance, expected_ids, expected_scores):
+    store = FAISS(
+        collection_name="original",
+        path=str(tmp_path / "override"),
+        distance_strategy=initial,
+        embedding_model_dims=2,
+    )
+    store.create_col("new", distance=distance)
+    store.insert(vectors=[[0.1, 0.0], [0.5, 0.5]], ids=["A", "B"])
+
+    results = store.search(query="", vectors=[1.0, 0.0], top_k=2)
+
+    assert store.col_info()["distance"] == distance
+    assert [r.id for r in results] == expected_ids
+    assert [r.score for r in results] == pytest.approx(expected_scores, abs=1e-5)
+
+
+def test_failed_create_col_preserves_distance(tmp_path):
+    store = FAISS(collection_name="original", path=str(tmp_path / "override"), embedding_model_dims=2)
+    with patch.object(faiss, "IndexFlatIP", side_effect=RuntimeError("index creation failed")):
+        with pytest.raises(RuntimeError, match="index creation failed"):
+            store.create_col("new", distance="cosine")
+
+    assert store.col_info()["distance"] == "euclidean"
+    assert store.collection_name == "original"
