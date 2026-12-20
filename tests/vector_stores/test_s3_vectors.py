@@ -248,6 +248,74 @@ def test_get(mock_boto_client):
     assert result.payload["meta"] == "data1"
 
 
+def test_update_vector_only_preserves_metadata(mock_boto_client):
+    mock_boto_client.get_vectors.return_value = {
+        "vectors": [{"key": "id1", "metadata": {"data": "Remember this", "user_id": "alice"}}]
+    }
+    store = S3Vectors(
+        vector_bucket_name=BUCKET_NAME,
+        collection_name=INDEX_NAME,
+        embedding_model_dims=EMBEDDING_DIMS,
+    )
+
+    result = store.update("id1", vector=[0.8, 0.2])
+
+    assert result is True
+    mock_boto_client.put_vectors.assert_called_once_with(
+        vectorBucketName=BUCKET_NAME,
+        indexName=INDEX_NAME,
+        vectors=[
+            {
+                "key": "id1",
+                "data": {"float32": [0.8, 0.2]},
+                "metadata": {"data": "Remember this", "user_id": "alice"},
+            }
+        ],
+    )
+
+
+def test_update_with_explicit_payload_skips_lookup(mock_boto_client):
+    store = S3Vectors(
+        vector_bucket_name=BUCKET_NAME,
+        collection_name=INDEX_NAME,
+        embedding_model_dims=EMBEDDING_DIMS,
+    )
+
+    result = store.update("id1", vector=[0.8, 0.2], payload={})
+
+    assert result is True
+    mock_boto_client.get_vectors.assert_not_called()
+    assert mock_boto_client.put_vectors.call_args.kwargs["vectors"][0]["metadata"] == {}
+
+
+def test_update_returns_false_for_missing_record(mock_boto_client):
+    mock_boto_client.get_vectors.return_value = {"vectors": []}
+    store = S3Vectors(
+        vector_bucket_name=BUCKET_NAME,
+        collection_name=INDEX_NAME,
+        embedding_model_dims=EMBEDDING_DIMS,
+    )
+
+    result = store.update("id1", vector=[0.8, 0.2])
+
+    assert result is False
+    mock_boto_client.put_vectors.assert_not_called()
+
+
+def test_update_propagates_metadata_read_failure(mock_boto_client):
+    mock_boto_client.get_vectors.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetVectors")
+    store = S3Vectors(
+        vector_bucket_name=BUCKET_NAME,
+        collection_name=INDEX_NAME,
+        embedding_model_dims=EMBEDDING_DIMS,
+    )
+
+    with pytest.raises(ClientError):
+        store.update("id1", vector=[0.8, 0.2])
+
+    mock_boto_client.put_vectors.assert_not_called()
+
+
 def test_delete(mock_boto_client):
     """Test deleting a vector."""
     store = S3Vectors(
