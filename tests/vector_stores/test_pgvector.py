@@ -2563,3 +2563,16 @@ class TestBuildFilterConditions(unittest.TestCase):
     def test_in_accepts_list_value(self):
         conditions, params = _build_filter_conditions({"user_id": {"in": ["alice", "bob"]}})
         self.assertEqual(params, ["user_id", ["alice", "bob"]])
+
+    def test_float_equality_uses_jsonb_containment(self):
+        conditions, params = _build_filter_conditions({"val": 1e-5})
+        self.assertEqual(conditions, ["payload @> %s::jsonb"])
+        self.assertEqual(params, ['{"val": 1e-05}'])
+
+        conditions_eq, params_eq = _build_filter_conditions({"val": {"eq": 1e-5}})
+        self.assertEqual(conditions_eq, ["payload @> %s::jsonb"])
+        self.assertEqual(params_eq, ['{"val": 1e-05}'])
+
+        conditions_ne, params_ne = _build_filter_conditions({"val": {"ne": 1e-5}})
+        self.assertEqual(conditions_ne, ["NOT (payload @> %s::jsonb)"])
+        self.assertEqual(params_ne, ['{"val": 1e-05}'])

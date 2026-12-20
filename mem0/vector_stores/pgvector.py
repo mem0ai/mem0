@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from contextlib import contextmanager
 from typing import Any, List, Optional
@@ -100,6 +101,12 @@ def _build_filter_conditions(filters):
                     escaped = str(op_value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     conditions.append(template + " ESCAPE '\\'")
                     params.extend([key, f"%{escaped}%"])
+                elif op in ("eq", "ne") and isinstance(op_value, float) and math.isfinite(op_value):
+                    if op == "eq":
+                        conditions.append("payload @> %s::jsonb")
+                    else:
+                        conditions.append("NOT (payload @> %s::jsonb)")
+                    params.append(json.dumps({key: op_value}))
                 else:
                     conditions.append(template)
                     if is_numeric:
@@ -109,6 +116,9 @@ def _build_filter_conditions(filters):
         elif isinstance(value, list):
             conditions.append("payload->>%s = ANY(%s)")
             params.extend([key, [str(v) for v in value]])
+        elif isinstance(value, float) and math.isfinite(value):
+            conditions.append("payload @> %s::jsonb")
+            params.append(json.dumps({key: value}))
         else:
             conditions.append("payload->>%s = %s")
             if isinstance(value, bool):
