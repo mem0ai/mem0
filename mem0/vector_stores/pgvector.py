@@ -436,7 +436,7 @@ class PGVector(VectorStoreBase):
             return None
         with self._get_cursor(commit=True) as cur:
             if vector is not None:
-               cur.execute(
+                cur.execute(
                     sql.SQL("UPDATE {} SET vector = %s WHERE id = %s").format(self._col()),
                     (_to_float_vector(vector), vector_id),
                 )

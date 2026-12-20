@@ -317,6 +317,39 @@ class TestPGVector(unittest.TestCase):
         self.assertEqual(pgvector.collection_name, "test_collection")
         self.assertEqual(pgvector.embedding_model_dims, 3)
 
+    @patch("mem0.vector_stores.pgvector.PSYCOPG_VERSION", 3)
+    @patch.object(PGVector, "_get_cursor")
+    def test_integer_coordinates_are_bound_as_floats(self, mock_get_cursor):
+        mock_get_cursor.return_value.__enter__.return_value = self.mock_cursor
+        self.mock_cursor.fetchall.return_value = [("test_collection",)]
+        store = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=3,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+            connection_pool=self.mock_pool_psycopg,
+        )
+        vector = [1, 0, -2]
+        vector_id = self.test_ids[0]
+
+        store.insert([vector], [{}], [vector_id])
+        inserted = self.mock_cursor.executemany.call_args.args[1][0][1]
+        self.mock_cursor.fetchall.return_value = []
+        store.search("query", vector)
+        searched = self.mock_cursor.execute.call_args.args[1][0]
+        store.update(vector_id, vector=vector)
+        updated = self.mock_cursor.execute.call_args.args[1][0]
+
+        for bound in (inserted, searched, updated):
+            self.assertEqual(bound, [1.0, 0.0, -2.0])
+            self.assertTrue(all(isinstance(value, float) for value in bound))
+        self.assertTrue(all(isinstance(value, int) for value in vector))
+
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
     @patch('mem0.vector_stores.pgvector.ConnectionPool')
     @patch.object(PGVector, '_get_cursor')
