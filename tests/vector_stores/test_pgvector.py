@@ -2563,3 +2563,37 @@ class TestBuildFilterConditions(unittest.TestCase):
     def test_in_accepts_list_value(self):
         conditions, params = _build_filter_conditions({"user_id": {"in": ["alice", "bob"]}})
         self.assertEqual(params, ["user_id", ["alice", "bob"]])
+
+    def test_range_filters_support_iso_dates_and_fallback_strings(self):
+        conditions, params = _build_filter_conditions({
+            "user_id": "alice",
+            "created_at": {"gte": "2026-01-01T00:00:00Z"},
+            "expiration_date": {"lt": "2026-12-31"},
+            "age": {"gt": 25},
+            "tag": {"lte": "m"},
+        })
+        self.assertEqual(
+            conditions,
+            [
+                "payload->>%s = %s",
+                "(payload->>%s)::timestamptz >= %s::timestamptz",
+                "(payload->>%s)::timestamptz < %s::timestamptz",
+                "(payload->>%s)::numeric > %s",
+                "payload->>%s <= %s",
+            ],
+        )
+        self.assertEqual(
+            params,
+            [
+                "user_id",
+                "alice",
+                "created_at",
+                "2026-01-01T00:00:00Z",
+                "expiration_date",
+                "2026-12-31",
+                "age",
+                25.0,
+                "tag",
+                "m",
+            ],
+        )

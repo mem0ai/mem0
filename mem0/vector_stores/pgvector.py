@@ -47,6 +47,27 @@ OPERATOR_SQL_MAP = {
 }
 
 
+_RANGE_SQL_OPS = {
+    "gt": ">",
+    "gte": ">=",
+    "lt": "<",
+    "lte": "<=",
+}
+
+
+def _is_iso_datetime(value: object) -> bool:
+    """Return True if value is an ISO 8601 date or timestamp string (with '-' or ':')."""
+    if not isinstance(value, str) or ("-" not in value and ":" not in value):
+        return False
+    from datetime import datetime
+
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
 def _build_filter_conditions(filters):
     """Translate a processed filter dict into SQL WHERE fragments and parameter list."""
     conditions = []
@@ -100,6 +121,20 @@ def _build_filter_conditions(filters):
                     escaped = str(op_value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     conditions.append(template + " ESCAPE '\\'")
                     params.extend([key, f"%{escaped}%"])
+                elif op in _RANGE_SQL_OPS:
+                    sql_op = _RANGE_SQL_OPS[op]
+                    if _is_iso_datetime(op_value):
+                        conditions.append(f"(payload->>%s)::timestamptz {sql_op} %s::timestamptz")
+                        params.extend([key, str(op_value)])
+                    else:
+                        try:
+                            numeric_val = float(op_value)
+                        except (ValueError, TypeError):
+                            conditions.append(f"payload->>%s {sql_op} %s")
+                            params.extend([key, str(op_value)])
+                        else:
+                            conditions.append(template)
+                            params.extend([key, numeric_val])
                 else:
                     conditions.append(template)
                     if is_numeric:
