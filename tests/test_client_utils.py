@@ -75,7 +75,11 @@ async def test_async_connect_error_raises_network_error():
     assert exc_info.value.error_code == "NET_CONNECT"
 
 
-def test_sync_http_error_parses_json_suffix_media_type():
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/problem+json", "Application/JSON; charset=utf-8", "application/vnd.example+JSON; version=2"],
+)
+def test_sync_http_error_parses_json_media_types(content_type):
     @api_error_handler
     def sync_fn():
         request = httpx.Request("GET", "https://api.mem0.ai/v1/memories")
@@ -83,7 +87,7 @@ def test_sync_http_error_parses_json_suffix_media_type():
             400,
             request=request,
             json={"detail": "Invalid filter value", "errors": [{"field": "filters"}]},
-            headers={"Content-Type": "application/problem+json"},
+            headers={"Content-Type": content_type},
         )
         raise httpx.HTTPStatusError("400", request=request, response=response)
 
@@ -91,3 +95,24 @@ def test_sync_http_error_parses_json_suffix_media_type():
         sync_fn()
     assert exc_info.value.message == "Invalid filter value"
     assert exc_info.value.details == {"detail": "Invalid filter value", "errors": [{"field": "filters"}]}
+
+
+@pytest.mark.parametrize(
+    "content_type, body",
+    [
+        ("application/jsonp", '{"detail":"plain text"}'),
+        ("text/plain; example=application/json", '{"detail":"plain text"}'),
+        ("application/problem+json", "{invalid"),
+    ],
+)
+def test_sync_http_error_keeps_unparsed_body(content_type, body):
+    @api_error_handler
+    def sync_fn():
+        request = httpx.Request("GET", "https://api.mem0.ai/v1/memories")
+        response = httpx.Response(400, request=request, text=body, headers={"Content-Type": content_type})
+        raise httpx.HTTPStatusError("400", request=request, response=response)
+
+    with pytest.raises(ValidationError) as exc_info:
+        sync_fn()
+    assert exc_info.value.message == body
+    assert exc_info.value.details == {}
