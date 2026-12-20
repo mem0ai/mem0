@@ -83,6 +83,24 @@ def test_search_vectors(upstash_instance, mock_index):
     assert results[0].payload == {"name": "vector1"}
 
 
+def test_search_accepts_single_vector(upstash_instance):
+    upstash_instance.client.query_many.return_value = [[]]
+
+    upstash_instance.search(query="hello world", vectors=[0.1, 0.2, 0.3], top_k=2)
+
+    upstash_instance.client.query_many.assert_called_once_with(
+        queries=[
+            {
+                "vector": [0.1, 0.2, 0.3],
+                "top_k": 2,
+                "include_metadata": True,
+                "filter": "",
+            }
+        ],
+        namespace="ns",
+    )
+
+
 def test_delete_vector(upstash_instance):
     vector_id = "id1"
 

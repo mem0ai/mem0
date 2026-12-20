@@ -149,6 +149,7 @@ class UpstashVector(VectorStoreBase):
                 namespace=self.collection_name,
             )
         else:
+            query_vectors = [vectors] if vectors and not isinstance(vectors[0], (list, tuple)) else vectors
             queries = [
                 {
                     "vector": v,
@@ -156,7 +157,7 @@ class UpstashVector(VectorStoreBase):
                     "filter": filters_str or "",
                     "include_metadata": True,
                 }
-                for v in vectors
+                for v in query_vectors
             ]
             responses = self.client.query_many(queries=queries, namespace=self.collection_name)
             # flatten
