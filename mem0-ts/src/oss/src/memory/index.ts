@@ -8,6 +8,7 @@ import {
   SearchFilters,
   SearchResult,
   VectorStoreConfig,
+  VectorStoreResult,
 } from "../types";
 import {
   EmbedderFactory,
@@ -176,6 +177,9 @@ function validateAndTrimEntityId(
   }
   return trimmed;
 }
+
+const MAX_ENTITY_BATCH = 256;
+const MAX_ENTITY_GETS = 8;
 
 /**
  * Validates search parameters.
@@ -1342,6 +1346,52 @@ export class Memory {
     return result;
   }
 
+  // Entity search only applies session scope. The linked memory must also
+  // satisfy every metadata filter from the original search.
+  private async fetchLinkedMemories(
+    ids: string[],
+    filters: SearchFilters,
+  ): Promise<VectorStoreResult[]> {
+    if (this.vectorStore.getByIds) {
+      try {
+        return await this.vectorStore.getByIds(ids, filters);
+      } catch (error) {
+        console.warn("Failed to retrieve entity-linked memories", error);
+        return [];
+      }
+    }
+
+    // Single-ID reads can only safely reproduce simple equality filters.
+    const entries = Object.entries(filters);
+    if (
+      entries.some(
+        ([key, value]) =>
+          key.startsWith("$") ||
+          key.includes(".") ||
+          value === "*" ||
+          !["string", "number", "boolean"].includes(typeof value),
+      )
+    )
+      return [];
+
+    const hits = await Promise.allSettled(
+      ids.slice(0, MAX_ENTITY_GETS).map(async (id) => this.vectorStore.get(id)),
+    );
+    const memories: VectorStoreResult[] = [];
+    hits.forEach((hit, index) => {
+      if (hit.status !== "fulfilled") return;
+      const memory = hit.value;
+      if (
+        memory &&
+        String(memory.id) === ids[index] &&
+        entries.every(([key, value]) => memory.payload?.[key] === value)
+      ) {
+        memories.push(memory);
+      }
+    });
+    return memories;
+  }
+
   async search(
     query: string,
     config: SearchMemoryOptions,
@@ -1451,11 +1501,7 @@ export class Memory {
     );
 
     // Step 4: Keyword search (if store supports it)
-    let keywordResults: Array<{
-      id: string;
-      score?: number;
-      payload: Record<string, any>;
-    }> | null = null;
+    let keywordResults: VectorStoreResult[] | null = null;
     if (typeof this.vectorStore.keywordSearch === "function") {
       try {
         keywordResults =
@@ -1469,21 +1515,32 @@ export class Memory {
       }
     }
 
-    // Step 5: Compute BM25 scores from keyword results
-    const bm25Scores: Record<string, number> = {};
+    // Step 5: Merge by ID, keeping dense scores separate from raw BM25.
+    const byId = new Map<string, VectorStoreResult>();
+    for (const mem of semanticResults) {
+      if (mem.id == null || !mem.payload?.data) continue;
+      const id = String(mem.id);
+      if (id && !byId.has(id)) byId.set(id, mem);
+    }
+    const bm25Scores: Record<string, number> = Object.create(null);
     if (keywordResults) {
       const [midpoint, steepness] = getBm25Params(query, queryLemmatized);
       for (const mem of keywordResults) {
-        const memId = String(mem.id);
         const rawScore = mem.score ?? 0;
-        if (rawScore > 0) {
-          bm25Scores[memId] = normalizeBm25(rawScore, midpoint, steepness);
+        if (!mem.id || !Number.isFinite(rawScore) || rawScore <= 0) continue;
+        const id = String(mem.id);
+        bm25Scores[id] = Math.max(
+          bm25Scores[id] ?? 0,
+          normalizeBm25(rawScore, midpoint, steepness),
+        );
+        if (!byId.has(id) && mem.payload?.data) {
+          byId.set(id, { id, payload: mem.payload });
         }
       }
     }
 
     // Step 6: Compute entity boosts
-    const entityBoosts: Record<string, number> = {};
+    const entityBoosts: Record<string, number> = Object.create(null);
     if (queryEntities.length > 0) {
       try {
         // Deduplicate entities (max 8)
@@ -1562,13 +1619,41 @@ export class Memory {
       }
     }
 
-    // Step 7: Build candidate set from semantic results
-    const candidates = semanticResults
+    // Step 7: Bound entity fan-out and break ties independently of store order.
+    const missingIds = Object.keys(entityBoosts)
+      .filter((id) => {
+        const boost = entityBoosts[id];
+        return (
+          !byId.has(id) &&
+          Number.isFinite(boost) &&
+          boost > 0 &&
+          boost >= threshold
+        );
+      })
+      .sort(
+        (a, b) =>
+          entityBoosts[b] - entityBoosts[a] || (a < b ? -1 : a > b ? 1 : 0),
+      )
+      .slice(0, Math.min(internalLimit, MAX_ENTITY_BATCH));
+    if (missingIds.length) {
+      const linked = await this.fetchLinkedMemories(
+        missingIds,
+        effectiveFilters,
+      );
+      const payloads = new Map(
+        linked.map((mem) => [String(mem.id), mem.payload]),
+      );
+      for (const id of missingIds) {
+        const payload = payloads.get(id);
+        if (payload?.data) byId.set(id, { id, payload });
+      }
+    }
+    const candidates = Array.from(byId.values())
       .filter((mem) => showExpired || !payloadIsExpired(mem.payload))
       .map((mem) => ({
         id: String(mem.id),
         score: mem.score ?? 0,
-        payload: mem.payload || {},
+        payload: mem.payload,
       }));
 
     // Step 8: Score and rank

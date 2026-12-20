@@ -445,6 +445,21 @@ export class PGVector implements VectorStore {
     }));
   }
 
+  async getByIds(
+    ids: string[],
+    filters?: SearchFilters,
+  ): Promise<VectorStoreResult[]> {
+    if (!ids.length) return [];
+    await this.initialize();
+    const { conditions, values } = buildFilterConditions(filters, 2);
+    conditions.unshift("id = ANY($1::uuid[])");
+    const result = await this.client.query(
+      `SELECT id, payload FROM ${this.col()} WHERE ${conditions.join(" AND ")}`,
+      [ids, ...values],
+    );
+    return result.rows;
+  }
+
   async get(vectorId: string): Promise<VectorStoreResult | null> {
     await this.initialize();
     const result = await this.client.query(

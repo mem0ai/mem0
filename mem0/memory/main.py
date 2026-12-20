@@ -2,8 +2,10 @@ import asyncio
 import concurrent.futures
 import gc
 import hashlib
+import heapq
 import json
 import logging
+import math
 import os
 import time
 import uuid
@@ -22,8 +24,9 @@ from mem0.configs.prompts import (
     PROCEDURAL_MEMORY_SYSTEM_PROMPT,
     generate_additive_extraction_prompt,
 )
-from mem0.exceptions import LLMError, VectorStoreError
+from mem0.exceptions import LLMError
 from mem0.exceptions import ValidationError as Mem0ValidationError
+from mem0.exceptions import VectorStoreError
 from mem0.memory.base import MemoryBase
 from mem0.memory.notices import (
     PERFORMANCE_SLOW_QUERY_THRESHOLD_SECONDS,
@@ -449,6 +452,94 @@ def _payload_is_expired(payload: Optional[Dict[str, Any]]) -> bool:
         return date.fromisoformat(str(expiration_date)) < datetime.now(timezone.utc).date()
     except ValueError:
         return False
+
+
+_MAX_ENTITY_BATCH = 256
+_MAX_ENTITY_GETS = 8
+
+
+def _search_hit(hit):
+    """Read both dictionary hits and provider records, including unscored ID reads."""
+    if isinstance(hit, dict):
+        memory_id, payload, score = hit.get("id"), hit.get("payload"), hit.get("score")
+    else:
+        memory_id = getattr(hit, "id", None)
+        payload = getattr(hit, "payload", None)
+        score = getattr(hit, "score", None)
+    return (str(memory_id) if memory_id is not None else "", payload or {}, score or 0.0)
+
+
+def _hybrid_candidates(semantic_results, keyword_results, query, lemmatized):
+    """Keep one payload per ID and keep keyword scores out of the semantic score field."""
+    candidates = {}
+    bm25_scores = {}
+    for hit in semantic_results:
+        memory_id, payload, score = _search_hit(hit)
+        if memory_id and memory_id not in candidates and payload.get("data"):
+            candidates[memory_id] = {"id": memory_id, "score": score, "payload": payload}
+
+    if keyword_results:
+        midpoint, steepness = get_bm25_params(query, lemmatized=lemmatized)
+        for hit in keyword_results:
+            memory_id, payload, raw_score = _search_hit(hit)
+            if not memory_id or raw_score <= 0 or not math.isfinite(raw_score):
+                continue
+            score = normalize_bm25(raw_score, midpoint, steepness)
+            bm25_scores[memory_id] = max(bm25_scores.get(memory_id, 0.0), score)
+            if memory_id not in candidates and payload.get("data"):
+                candidates[memory_id] = {"id": memory_id, "score": 0.0, "payload": payload}
+    return candidates, bm25_scores
+
+
+def _entity_rescue_ids(candidates, boosts, threshold, limit):
+    # An absent candidate needs a qualifying boost on its own. Bound fan-out
+    # independently of top_k and break ties consistently across stores.
+    missing = (
+        mid
+        for mid, boost in boosts.items()
+        if mid not in candidates and math.isfinite(boost) and boost > 0 and boost >= threshold
+    )
+    return heapq.nsmallest(min(limit, _MAX_ENTITY_BATCH), missing, key=lambda mid: (-boosts[mid], mid))
+
+
+def _get_linked_by_equality(store, ids, filters):
+    """Single-ID reads can only safely reproduce simple equality filters."""
+    if any(
+        not isinstance(value, (str, int, float, bool)) or value == "*" or "." in key or key.startswith("$")
+        for key, value in filters.items()
+    ):
+        return []
+
+    def fetch(mid):
+        try:
+            hit = store.get(vector_id=mid)
+            hit_id, payload, _ = _search_hit(hit)
+            if hit_id == mid and all(payload.get(key) == value for key, value in filters.items()):
+                return hit
+        except Exception:
+            logger.warning("Failed to retrieve an entity-linked memory", exc_info=True)
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        return [hit for hit in pool.map(fetch, ids[:_MAX_ENTITY_GETS]) if hit is not None]
+
+
+def _fetch_linked_memories(store, ids, filters):
+    """Entity scope alone cannot authorize a memory. Reapply the full search filter."""
+    batch_get = getattr(store, "get_by_ids", None)
+    try:
+        hits = batch_get(ids, filters=filters) if callable(batch_get) else _get_linked_by_equality(store, ids, filters)
+        payloads = {}
+        for hit in hits:
+            mid, payload, _ = _search_hit(hit)
+            if payload.get("data"):
+                payloads[mid] = payload
+    except Exception:
+        logger.warning("Failed to retrieve entity-linked memories", exc_info=True)
+        return []
+
+    # Ignore unrequested IDs and restore boost order for ties.
+    return [{"id": mid, "score": 0.0, "payload": payloads[mid]} for mid in ids if mid in payloads]
 
 
 setup_config()
@@ -1429,7 +1520,7 @@ class Memory(MemoryBase):
                 - {"AND": [filter1, filter2]} - logical AND
                 - {"OR": [filter1, filter2]} - logical OR
                 - {"NOT": [filter1]} - logical NOT
-            threshold (float, optional): Minimum score for a memory to be included. Defaults to 0.1.
+            threshold (float, optional): Minimum score on any one search signal. Defaults to 0.1.
             rerank (bool, optional): Whether to rerank results. Defaults to False.
             explain (bool, optional): Whether to include score_details for each result. Defaults to False.
             reference_date (Any, optional): Platform-only temporal parameter. Not supported in OSS.
@@ -1662,33 +1753,22 @@ class Memory(MemoryBase):
             query=query_lemmatized, top_k=internal_limit, filters=filters
         )
 
-        # Step 5: Compute BM25 scores from keyword results
-        bm25_scores = {}
-        if keyword_results is not None:
-            midpoint, steepness = get_bm25_params(query, lemmatized=query_lemmatized)
-            for mem in keyword_results:
-                mem_id = str(mem.id) if hasattr(mem, 'id') else str(mem.get('id', ''))
-                raw_score = mem.score if hasattr(mem, 'score') else mem.get('score', 0)
-                if raw_score and raw_score > 0:
-                    bm25_scores[mem_id] = normalize_bm25(raw_score, midpoint, steepness)
+        # Step 5: Merge semantic and keyword hits before ranking
+        by_id, bm25_scores = _hybrid_candidates(semantic_results, keyword_results, query, query_lemmatized)
 
         # Step 6: Compute entity boosts
         entity_boosts = {}
         if query_entities:
             entity_boosts = self._compute_entity_boosts(query_entities, filters)
 
-        # Step 7: Build candidate set from semantic results
-        candidates = []
-        for mem in semantic_results:
-            payload = mem.payload if hasattr(mem, 'payload') else {}
-            if not show_expired and _payload_is_expired(payload):
-                continue
-            mem_id = str(mem.id)
-            candidates.append({
-                "id": mem_id,
-                "score": mem.score,
-                "payload": payload,
-            })
+        # Step 7: Fetch only qualifying entity links absent from both result sets
+        candidates = list(by_id.values())
+        missing_ids = _entity_rescue_ids(by_id, entity_boosts, threshold, internal_limit)
+        if missing_ids:
+            linked = _fetch_linked_memories(self.vector_store, missing_ids, filters)
+            candidates.extend(linked)
+        if not show_expired:
+            candidates = [hit for hit in candidates if not _payload_is_expired(hit["payload"])]
 
         # Step 8: Score and rank
         scored_results = score_and_rank(
@@ -3112,7 +3192,7 @@ class AsyncMemory(MemoryBase):
                 - {"AND": [filter1, filter2]} - logical AND
                 - {"OR": [filter1, filter2]} - logical OR
                 - {"NOT": [filter1]} - logical NOT
-            threshold (float, optional): Minimum score for a memory to be included. Defaults to 0.1.
+            threshold (float, optional): Minimum score on any one search signal. Defaults to 0.1.
             rerank (bool, optional): Whether to rerank results. Defaults to False.
             explain (bool, optional): Whether to include score_details for each result. Defaults to False.
             reference_date (Any, optional): Platform-only temporal parameter. Not supported in OSS.
@@ -3351,33 +3431,22 @@ class AsyncMemory(MemoryBase):
             self.vector_store.keyword_search, query=query_lemmatized, top_k=internal_limit, filters=filters
         )
 
-        # Step 5: Compute BM25 scores
-        bm25_scores = {}
-        if keyword_results is not None:
-            midpoint, steepness = get_bm25_params(query, lemmatized=query_lemmatized)
-            for mem in keyword_results:
-                mem_id = str(mem.id) if hasattr(mem, 'id') else str(mem.get('id', ''))
-                raw_score = mem.score if hasattr(mem, 'score') else mem.get('score', 0)
-                if raw_score and raw_score > 0:
-                    bm25_scores[mem_id] = normalize_bm25(raw_score, midpoint, steepness)
+        # Step 5: Merge semantic and keyword hits before ranking
+        by_id, bm25_scores = _hybrid_candidates(semantic_results, keyword_results, query, query_lemmatized)
 
         # Step 6: Compute entity boosts
         entity_boosts = {}
         if query_entities:
             entity_boosts = await self._compute_entity_boosts_async(query_entities, filters)
 
-        # Step 7: Build candidate set from semantic results
-        candidates = []
-        for mem in semantic_results:
-            payload = mem.payload if hasattr(mem, 'payload') else {}
-            if not show_expired and _payload_is_expired(payload):
-                continue
-            mem_id = str(mem.id)
-            candidates.append({
-                "id": mem_id,
-                "score": mem.score,
-                "payload": payload,
-            })
+        # Step 7: Fetch only qualifying entity links absent from both result sets
+        candidates = list(by_id.values())
+        missing_ids = _entity_rescue_ids(by_id, entity_boosts, threshold, internal_limit)
+        if missing_ids:
+            linked = await asyncio.to_thread(_fetch_linked_memories, self.vector_store, missing_ids, filters)
+            candidates.extend(linked)
+        if not show_expired:
+            candidates = [hit for hit in candidates if not _payload_is_expired(hit["payload"])]
 
         # Step 8: Score and rank
         scored_results = score_and_rank(

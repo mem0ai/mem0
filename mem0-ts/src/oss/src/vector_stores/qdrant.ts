@@ -416,6 +416,25 @@ export class Qdrant implements VectorStore {
     }));
   }
 
+  async getByIds(
+    ids: string[],
+    filters?: SearchFilters,
+  ): Promise<VectorStoreResult[]> {
+    if (!ids.length) return [];
+    await this.initialize();
+    const scope = this.createFilter(filters);
+    const response = await this.client.scroll(this.collectionName, {
+      filter: { must: [{ has_id: ids }, ...(scope ? [scope] : [])] },
+      limit: ids.length,
+      with_payload: true,
+      with_vector: false,
+    });
+    return response.points.map((point) => ({
+      id: String(point.id),
+      payload: point.payload || {},
+    }));
+  }
+
   async get(vectorId: string): Promise<VectorStoreResult | null> {
     await this.initialize();
     const results = await this.client.retrieve(this.collectionName, {

@@ -83,6 +83,81 @@ describe("Entity boost parallelism (#5214)", () => {
     await memory.reset();
   });
 
+  it("keeps keyword and entity hits across the dense cutoff and enforces filters", async () => {
+    const m = memory as any;
+    await m._ensureInitialized();
+    const scope = { user_id: "alice", priority: 3 };
+    const filters = { user_id: "alice", priority: { gte: 2, lte: 4 } };
+    const filler = Array.from({ length: 60 }, (_, i) => `filler number ${i}`);
+    // Against the uniform query embedding, the first 60 rows score ~0.20,
+    // and the two relevant rows score ~0.025 (below threshold).
+    const vector = (n: number) => new Array(1536).fill(0).fill(1, 0, n);
+    const rows = [
+      { ...scope, data: "Alice Chen" },
+      { ...scope, data: "linked" },
+      { ...scope, data: "wrong user", user_id: "bob" },
+      { ...scope, data: "wrong priority", priority: 8 },
+      { ...scope, data: "expired", expiration_date: "2000-01-01" },
+    ];
+    const ids = rows.map((row) => row.data);
+    await m.vectorStore.insert(
+      [...filler.map(() => vector(60)), ...ids.map(() => vector(1))],
+      [...filler, ...ids],
+      [...filler.map((data) => ({ ...scope, data })), ...rows],
+    );
+    const entities = await m.getEntityStore();
+    await entities.insert(
+      [mockEmbedding],
+      ["alice"],
+      [{ user_id: "alice", linkedMemoryIds: [...ids.slice(1), "missing"] }],
+    );
+    const batch = jest.spyOn(m.vectorStore, "getByIds");
+    for (const topK of [15, 16]) {
+      const { results } = await memory.search("Alice Chen", { filters, topK });
+      expect(results.slice(0, 2).map((hit) => hit.id)).toEqual([
+        "Alice Chen",
+        "linked",
+      ]);
+      expect(new Set(results.map((hit) => hit.id)).size).toBe(topK);
+    }
+    const strict = await memory.search("Alice Chen", {
+      filters,
+      topK: 15,
+      threshold: 0.6,
+    });
+    expect(strict.results.map((hit) => hit.id)).toEqual(["Alice Chen"]);
+    expect(batch).toHaveBeenCalledTimes(2);
+    expect(batch.mock.calls[0][0]).toEqual([...ids.slice(1), "missing"].sort());
+  });
+
+  it("bounds individual reads and skips filters that cannot be checked locally", async () => {
+    const m = memory as any;
+    await m._ensureInitialized();
+    const ids = Array.from({ length: 10 }, (_, i) => String(i));
+    m._entityStore = {
+      search: jest.fn().mockResolvedValue([makeMatch("e1", 1, ids)]),
+    };
+    m.vectorStore.getByIds = undefined;
+    const get = jest.fn(async (id: string) => {
+      if (id === "0") throw new Error("timeout");
+      if (id === "1") return null;
+      return {
+        id,
+        payload: { data: "linked", user_id: id === "2" ? "other" : "alice" },
+      };
+    });
+    m.vectorStore.get = get;
+    await memory.search("Alice Chen", {
+      filters: { user_id: "alice", priority: { gte: 2 } },
+    });
+    expect(get).not.toHaveBeenCalled();
+    const { results } = await memory.search("Alice Chen", {
+      filters: { user_id: "alice" },
+    });
+    expect(results.map((hit) => hit.id)).toEqual(ids.slice(3, 8));
+    expect(get).toHaveBeenCalledTimes(8);
+  });
+
   it("should use Promise.allSettled for concurrent entity searches", async () => {
     // Spy on Promise.allSettled to confirm it's being used
     const allSettledSpy = jest.spyOn(Promise, "allSettled");

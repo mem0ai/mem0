@@ -1,10 +1,10 @@
 import pytest
 
 from mem0.utils.scoring import (
+    ENTITY_BOOST_WEIGHT,
     get_bm25_params,
     normalize_bm25,
     score_and_rank,
-    ENTITY_BOOST_WEIGHT,
 )
 
 
@@ -86,15 +86,17 @@ class TestScoreAndRank:
         expected = (0.8 + 0.6 + 0.3) / 2.5
         assert scored[0]["score"] == pytest.approx(expected)
 
-    def test_threshold_gates_on_semantic(self):
+    def test_threshold_accepts_any_individual_signal(self):
         results = [
-            {"id": "a", "score": 0.05, "payload": {"data": "mem a"}},  # Below threshold
+            {"id": "a", "score": 0.05, "payload": {"data": "mem a"}},
             {"id": "b", "score": 0.5, "payload": {"data": "mem b"}},
+            {"id": "c", "score": None, "payload": {"data": "mem c"}},
+            {"id": "d", "score": 0.05, "payload": {"data": "mem d"}},
         ]
-        bm25 = {"a": 0.99}  # High BM25 shouldn't save it
-        scored = score_and_rank(results, bm25, {}, threshold=0.1, top_k=10)
-        assert len(scored) == 1
-        assert scored[0]["id"] == "b"
+        bm25 = {"a": 0.99, "d": 0.09}
+        entity = {"c": 0.1, "d": 0.09}
+        scored = score_and_rank(results, bm25, entity, threshold=0.1, top_k=10)
+        assert [hit["id"] for hit in scored] == ["a", "b", "c"]
 
     def test_top_k_limit(self):
         results = [{"id": str(i), "score": 0.5, "payload": {}} for i in range(20)]

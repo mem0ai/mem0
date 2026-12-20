@@ -585,6 +585,23 @@ class Qdrant(VectorStoreBase):
                 raise
         return True
 
+    def get_by_ids(self, ids, filters=None):
+        """Read linked payloads using the same filter as vector search."""
+        if not ids:
+            return []
+        scope = self._create_filter(filters)
+        must = [models.HasIdCondition(has_id=ids)]
+        if scope:
+            must.append(scope)
+        rows, _ = self.client.scroll(
+            collection_name=self.collection_name,
+            scroll_filter=Filter(must=must),
+            limit=len(ids),
+            with_payload=True,
+            with_vectors=False,
+        )
+        return rows
+
     def get(self, vector_id: int) -> dict:
         """
         Retrieve a vector by ID.
