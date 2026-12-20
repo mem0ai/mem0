@@ -461,6 +461,14 @@ describe("generateWhereClause", () => {
     });
   });
 
+  it("negates an array value to $nin", () => {
+    expect(
+      ChromaDB.generateWhereClause({
+        $not: [{ status: ["blocked", "closed"] }],
+      }),
+    ).toEqual({ status: { $nin: ["blocked", "closed"] } });
+  });
+
   it("applies De Morgan to a multi-field $not condition", () => {
     // NOT(a=x AND b=y) is (a!=x) OR (b!=y)
     expect(
