@@ -276,20 +276,20 @@ def test_update_vector(db_instance_direct, mock_workspace_client):
     db_instance_direct.update(
         vector_id="id-upd",
         vector=[0.4, 0.5, 0.6, 0.7],
-        payload={"custom": "val", "user_id": "skip"},  # user_id should be excluded
+        payload={"hash": "h-new", "user_id": "skip"},  # user_id should be excluded
     )
     args, kwargs = mock_workspace_client.statement_execution.execute_statement.call_args
     sql = kwargs.get("statement") or args[0]
     assert "UPDATE" in sql
     assert "embedding = array(0.4, 0.5, 0.6, 0.7)" in sql
-    assert "custom = :payload_custom" in sql
+    assert "hash = :payload_hash" in sql
     assert ":vector_id" in sql
     assert "id-upd" not in sql  # value should be in params, not in SQL
-    assert "'val'" not in sql  # value should be in params, not in SQL
+    assert "'h-new'" not in sql  # value should be in params, not in SQL
     assert "user_id" not in sql  # excluded
     params = kwargs["parameters"]
     param_map = {p.name: p.value for p in params}
-    assert param_map["payload_custom"] == "val"
+    assert param_map["payload_hash"] == "h-new"
     assert param_map["vector_id"] == "id-upd"
 
 
@@ -1078,6 +1078,45 @@ def test_update_reports_whether_the_record_exists(db_instance_delta, mock_worksp
 def test_update_returns_none_when_affected_rows_is_unknown(db_instance_delta, mock_workspace_client, response):
     mock_workspace_client.statement_execution.execute_statement.return_value = response
     assert db_instance_delta.update(vector_id="id-1", payload={"memory": "new text"}) is None
+
+
+def test_update_maps_memory_payload_to_table_columns(db_instance_delta, mock_workspace_client):
+    """update() with the payload Memory sends writes memory/hash/updated_at and skips non-column keys."""
+    db_instance_delta.update(
+        vector_id="id-1",
+        vector=[0.1, 0.2],
+        payload={
+            "data": "I live in Mumbai",
+            "hash": "h1",
+            "text_lemmatized": "live mumbai",
+            "user_id": "u1",
+            "created_at": "2024-01-01T00:00:00+00:00",
+            "updated_at": "2024-01-02T00:00:00+00:00",
+        },
+    )
+    kwargs = mock_workspace_client.statement_execution.execute_statement.call_args.kwargs
+    sql = kwargs["statement"]
+    assert "memory = :payload_memory" in sql
+    assert "hash = :payload_hash" in sql
+    assert "updated_at = :payload_updated_at" in sql
+    assert "text_lemmatized" not in sql
+    assert "created_at" not in sql
+    assert "user_id" not in sql
+    assert "embedding" not in sql  # DELTA_SYNC has no embedding column
+    param_map = {p.name: p.value for p in kwargs["parameters"]}
+    assert param_map["payload_memory"] == "I live in Mumbai"
+    assert param_map["payload_hash"] == "h1"
+    assert param_map["payload_updated_at"] == "2024-01-02T00:00:00+00:00"
+    ts_param = next(p for p in kwargs["parameters"] if p.name == "payload_updated_at")
+    assert ts_param.type == "TIMESTAMP"
+
+
+def test_update_raises_when_statement_fails(db_instance_delta, mock_workspace_client):
+    mock_workspace_client.statement_execution.execute_statement.return_value = _make_exec_response(
+        state="FAILED", error="UNRESOLVED_COLUMN"
+    )
+    with pytest.raises(Exception, match="UNRESOLVED_COLUMN"):
+        db_instance_delta.update(vector_id="id-1", payload={"memory": "new text"})
 
 
 def test_insert_timestamp_params_have_explicit_type(db_instance_delta, mock_workspace_client):
