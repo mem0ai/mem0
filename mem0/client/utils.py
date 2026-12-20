@@ -1,6 +1,9 @@
 import inspect
 import json
 import logging
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import wraps
 
 import httpx
@@ -21,6 +24,23 @@ class APIError(Exception):
     """
 
     pass
+
+
+def _retry_after_seconds(value):
+    try:
+        return int(value)
+    except ValueError:
+        pass
+
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    delay = (retry_at - datetime.now(timezone.utc)).total_seconds()
+    return max(0, math.ceil(delay))
 
 
 def _handle_http_error(e):
@@ -47,10 +67,9 @@ def _handle_http_error(e):
     if e.response.status_code == 429:
         retry_after = e.response.headers.get("Retry-After")
         if retry_after:
-            try:
-                debug_info["retry_after"] = int(retry_after)
-            except ValueError:
-                pass
+            seconds = _retry_after_seconds(retry_after)
+            if seconds is not None:
+                debug_info["retry_after"] = seconds
 
         for header in ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]:
             value = e.response.headers.get(header)
