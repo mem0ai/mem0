@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel
 
@@ -117,7 +117,7 @@ class UpstashVector(VectorStoreBase):
     def search(
         self,
         query: str,
-        vectors: List[list],
+        vectors: Union[List[float], List[List[float]]],
         top_k: int = 5,
         filters: Optional[Dict] = None,
     ) -> List[OutputData]:
@@ -125,7 +125,8 @@ class UpstashVector(VectorStoreBase):
         Search for similar vectors.
 
         Args:
-            query (list): Query vector.
+            query (str): Query text when embeddings are enabled.
+            vectors: A single embedding or a batch of embeddings.
             top_k (int, optional): Number of results to return. Defaults to 5.
             filters (Dict, optional): Filters to apply to the search.
 
@@ -149,6 +150,7 @@ class UpstashVector(VectorStoreBase):
                 namespace=self.collection_name,
             )
         else:
+            query_vectors = [vectors] if vectors and not isinstance(vectors[0], (list, tuple)) else vectors
             queries = [
                 {
                     "vector": v,
@@ -156,7 +158,7 @@ class UpstashVector(VectorStoreBase):
                     "filter": filters_str or "",
                     "include_metadata": True,
                 }
-                for v in vectors
+                for v in query_vectors
             ]
             responses = self.client.query_many(queries=queries, namespace=self.collection_name)
             # flatten
