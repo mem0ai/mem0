@@ -40,11 +40,14 @@ export class MemoryHistoryManager implements HistoryManager {
   async getHistory(memoryId: string): Promise<any[]> {
     return Array.from(this.memoryStore.values())
       .filter((entry) => entry.memory_id === memoryId)
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
-      )
-      .slice(0, 100);
+      .map((entry, index) => ({
+        entry,
+        index,
+        time: new Date(entry.updated_at ?? entry.created_at).getTime(),
+      }))
+      .sort((a, b) => b.time - a.time || b.index - a.index)
+      .slice(0, 100)
+      .map(({ entry }) => entry);
   }
 
   async reset(): Promise<void> {
