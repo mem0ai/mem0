@@ -342,7 +342,7 @@ class Weaviate(VectorStoreBase):
         """
         collections = self.client.collections.list_all()
         logger.debug(f"collections: {collections}")
-        return {"collections": [{"name": col.name} for col in collections]}
+        return {"collections": [{"name": name} for name in collections]}
 
     def delete_col(self):
         """Delete a collection."""

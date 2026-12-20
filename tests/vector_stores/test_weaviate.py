@@ -185,12 +185,10 @@ class TestWeaviateDB(unittest.TestCase):
         self.assertEqual(results[0][1].payload["key2"], "value2")
 
     def test_list_cols(self):
-        mock_collection1 = MagicMock()
-        mock_collection1.name = "collection1"
-
-        mock_collection2 = MagicMock()
-        mock_collection2.name = "collection2"
-        self.client_mock.collections.list_all.return_value = [mock_collection1, mock_collection2]
+        self.client_mock.collections.list_all.return_value = {
+            "collection1": MagicMock(),
+            "collection2": MagicMock(),
+        }
 
         result = self.weaviate_db.list_cols()
         expected = {"collections": [{"name": "collection1"}, {"name": "collection2"}]}
@@ -200,9 +198,7 @@ class TestWeaviateDB(unittest.TestCase):
         self.client_mock.collections.list_all.assert_called_once()
 
     def test_list_cols_does_not_print(self):
-        mock_collection = MagicMock()
-        mock_collection.name = "collection1"
-        self.client_mock.collections.list_all.return_value = [mock_collection]
+        self.client_mock.collections.list_all.return_value = {"collection1": MagicMock()}
 
         with patch("builtins.print") as mock_print:
             self.weaviate_db.list_cols()
