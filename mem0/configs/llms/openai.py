@@ -25,7 +25,6 @@ class OpenAIConfig(BaseLlmConfig):
         is_reasoning_model: Optional[bool] = None,
         # OpenAI-specific parameters
         openai_base_url: Optional[str] = None,
-        default_headers: Optional[Dict[str, str]] = None,
         models: Optional[List[str]] = None,
         route: Optional[str] = "fallback",
         openrouter_base_url: Optional[str] = None,
@@ -34,6 +33,7 @@ class OpenAIConfig(BaseLlmConfig):
         store: Optional[bool] = None,
         # Response monitoring callback
         response_callback: Optional[Callable[[Any, dict, dict], None]] = None,
+        default_headers: Optional[Dict[str, str]] = None,
     ):
         """
         Initialize OpenAI configuration.
@@ -53,7 +53,6 @@ class OpenAIConfig(BaseLlmConfig):
                 None (default) uses the name-based heuristic. Set True to drop
                 max_tokens/temperature, or False to force standard params.
             openai_base_url: OpenAI API base URL, defaults to None
-            default_headers: Extra headers sent with every OpenAI request, defaults to None
             models: List of models for OpenRouter, defaults to None
             route: OpenRouter route strategy, defaults to "fallback"
             openrouter_base_url: OpenRouter base URL, defaults to None
@@ -65,6 +64,7 @@ class OpenAIConfig(BaseLlmConfig):
                 avoids leaking the field into OpenAI-compatible backends that
                 reject unknown fields (Gemini, Groq, vLLM, etc.).
             response_callback: Optional callback for monitoring LLM responses.
+            default_headers: Extra headers sent with every OpenAI request, defaults to None
         """
         # Initialize base parameters
         super().__init__(

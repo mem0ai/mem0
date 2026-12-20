@@ -42,22 +42,27 @@ def test_openai_llm_base_url():
     assert str(llm.client.base_url) == config_base_url + "/"
 
 
-def test_openai_llm_forwards_default_headers():
+@pytest.mark.parametrize("use_openrouter", [False, True])
+@pytest.mark.parametrize("headers", [None, {"X-Client-Name": "example"}])
+def test_openai_llm_forwards_default_headers(monkeypatch, use_openrouter, headers):
+    if use_openrouter:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    else:
+        monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
     with patch("mem0.llms.openai.OpenAI") as mock_openai:
-        config = OpenAIConfig(
-            model="gpt-4.1-nano-2025-04-14",
-            api_key="api_key",
-            default_headers={"x-opencode-session": "session-1"},
-        )
+        config = OpenAIConfig(model="gpt-4.1-nano-2025-04-14", api_key="test-key", default_headers=headers)
         OpenAILLM(config)
-        assert mock_openai.call_args.kwargs["default_headers"] == {"x-opencode-session": "session-1"}
+
+    assert mock_openai.call_args.kwargs["default_headers"] == headers
 
 
-def test_openai_llm_default_headers_default_to_none():
-    with patch("mem0.llms.openai.OpenAI") as mock_openai:
-        config = OpenAIConfig(model="gpt-4.1-nano-2025-04-14", api_key="api_key")
-        OpenAILLM(config)
-        assert mock_openai.call_args.kwargs["default_headers"] is None
+def test_openai_config_preserves_positional_models_argument():
+    models = ["model-a", "model-b"]
+    config = OpenAIConfig("model", 0.1, None, 2000, 0.1, 1, False, "auto", None, None, None, None, models)
+
+    assert config.models == models
+    assert config.default_headers is None
 
 
 def test_generate_response_without_tools(mock_openai_client):
