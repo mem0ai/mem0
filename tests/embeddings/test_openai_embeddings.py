@@ -139,6 +139,8 @@ def test_reusing_config_does_not_enable_dimensions(mock_openai_client):
     )
     assert config.model is None
     assert config.embedding_dims is None
+    assert embedder.config.model == "text-embedding-3-small"
+    assert embedder.config.embedding_dims == 1536
 
 
 def test_embed_batch_returns_all_embeddings(mock_openai_client):
