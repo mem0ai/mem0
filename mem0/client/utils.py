@@ -34,7 +34,7 @@ def _retry_after_seconds(value):
 
     try:
         retry_at = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
     if retry_at.tzinfo is None:
