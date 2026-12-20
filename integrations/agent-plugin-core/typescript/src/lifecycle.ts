@@ -19,6 +19,10 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:ASIA|AKIA)[A-Z0-9]{12,}\b/g, "[REDACTED]"],
   [/\b(?:ghp_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{12,}\b/g, "[REDACTED]"],
   [/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g, "[REDACTED]"],
+  [
+    /("(?:api[_-]?key|password|secret(?:[_-]?access[_-]?key)?|(?:access|refresh|session)[_-]?token|token|authorization|credential)"\s*:\s*")(?:\\.|[^"\\])*/gi,
+    "$1[REDACTED]",
+  ],
 ];
 
 export function redactSecrets(value: unknown): string {

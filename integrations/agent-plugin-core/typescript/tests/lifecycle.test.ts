@@ -68,6 +68,27 @@ test("redacts Claude-equivalent credentials before content leaves the host", () 
   assert.match(output, /\[REDACTED\]/);
 });
 
+test("redacts credentials in JSON payloads", () => {
+  const secrets = {
+    apiKey: "plain-api-key",
+    password: "hunter2",
+    secretAccessKey: "aws-secret",
+    accessToken: "access-value",
+    refreshToken: "refresh-value",
+    sessionToken: "session-value",
+    token: "token-value",
+    authorization: "Basic dXNlcjpwYXNz",
+    credential: "credential-value",
+  };
+  const output = redactSecrets(JSON.stringify(secrets));
+
+  assert.equal(redactSecrets('{"password":"hunter2"}'), '{"password":"[REDACTED]"}');
+  for (const secret of Object.values(secrets)) {
+    assert.equal(output.includes(secret), false);
+  }
+  assert.ok(JSON.parse(output));
+});
+
 test("bounds redacted content and reports the omitted character count", () => {
   assert.equal(boundedText("  abc  ", 10), "abc");
   assert.equal(boundedText("abcdefgh", 5), "abcde\n...[truncated 3 chars]");
