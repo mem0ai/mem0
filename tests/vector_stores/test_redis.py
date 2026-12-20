@@ -187,6 +187,18 @@ def test_get_returns_none_for_missing_id():
     mock_index.fetch.assert_called_once_with("missing_id")
 
 
+def test_get_returns_none_for_empty_fetch_result():
+    """get() must treat an empty fetch() result as a missing id.
+
+    redisvl's SearchIndex.fetch() returns {} (not None) when the id is not
+    found, so checking only for None let result["hash"] raise KeyError.
+    """
+    db, mock_index = _make_redis_db()
+    mock_index.fetch.return_value = {}
+
+    assert db.get("missing_id") is None
+
+
 def test_insert_entity_payload_without_hash_and_created_at():
     """insert() must not crash on entity payloads that lack hash/created_at."""
     db, mock_index = _make_redis_db()
