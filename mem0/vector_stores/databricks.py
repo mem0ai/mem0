@@ -36,7 +36,8 @@ class MemoryResult(BaseModel):
     payload: Optional[dict] = None
 
 
-excluded_keys = {"user_id", "agent_id", "run_id", "hash", "data", "created_at", "updated_at"}
+# Columns update() may write. The ids and created_at are set once, by insert().
+_UPDATABLE_COLUMNS = {"memory", "hash", "metadata", "updated_at"}
 
 # Pattern for valid SQL identifiers to prevent column name / table name injection
 _VALID_SQL_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -620,19 +621,24 @@ class Databricks(VectorStoreBase):
             # Vectors are numeric arrays — safe to inline since StatementParameterListItem
             # doesn't support ARRAY types, and values are validated as list of floats above.
             # Use array() SQL syntax, not Python list repr which is invalid Databricks SQL.
-            set_clauses.append(f"embedding = {self._format_sql_value(vector)}")
+            # DELTA_SYNC tables have no embedding column; Databricks computes the embeddings itself.
+            if "embedding" in self.column_names:
+                set_clauses.append(f"embedding = {self._format_sql_value(vector)}")
         if payload:
             if not isinstance(payload, dict):
                 logger.error("payload must be a dictionary")
                 return
             for key, value in payload.items():
-                if key not in excluded_keys:
-                    if not _VALID_SQL_IDENTIFIER.match(key):
-                        logger.warning(f"Skipping invalid column name in payload: {key!r}")
-                        continue
-                    param_name = f"payload_{key}"
-                    set_clauses.append(f"{key} = :{param_name}")
-                    params.append(StatementParameterListItem(name=param_name, value=str(value)))
+                # mem0 calls the text "data"; the table column is "memory", same as in insert().
+                column = "memory" if key == "data" else key
+                if column not in _UPDATABLE_COLUMNS or value is None:
+                    continue
+                if isinstance(value, dict):
+                    value = json.dumps(value)
+                param_name = f"payload_{column}"
+                param_type = "TIMESTAMP" if column == "updated_at" else None
+                set_clauses.append(f"{column} = :{param_name}")
+                params.append(StatementParameterListItem(name=param_name, value=str(value), type=param_type))
 
         if not set_clauses:
             logger.error("No fields to update")
@@ -660,7 +666,7 @@ class Databricks(VectorStoreBase):
                     if str(rows[0][0]).isdigit():
                         return int(rows[0][0]) > 0
             else:
-                logger.error(f"Failed to update vector with ID {vector_id}: {response.status.error}")
+                raise Exception(f"Update operation failed: {response.status.error}")
         except Exception as e:
             logger.error(f"Update operation failed for vector ID {vector_id}: {e}")
             raise
