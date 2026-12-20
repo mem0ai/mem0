@@ -787,50 +787,36 @@ class TestCosineNormalization:
             assert results[0].score == pytest.approx(1.0, abs=1e-5)
 
 
-class TestCreateColDistanceOverride:
-    """create_col(distance=...) must also drive normalization and score parsing.
+@pytest.mark.parametrize(
+    "initial, distance, expected_ids, expected_scores",
+    [
+        ("euclidean", "cosine", ["A", "B"], [1.0, 0.70710678]),
+        ("cosine", "euclidean", ["B", "A"], [1 / 1.5, 1 / 1.81]),
+        ("cosine", "inner_product", ["B", "A"], [0.5, 0.1]),
+    ],
+)
+def test_create_col_distance_override(tmp_path, initial, distance, expected_ids, expected_scores):
+    store = FAISS(
+        collection_name="original",
+        path=str(tmp_path / "override"),
+        distance_strategy=initial,
+        embedding_model_dims=2,
+    )
+    store.create_col("new", distance=distance)
+    store.insert(vectors=[[0.1, 0.0], [0.5, 0.5]], ids=["A", "B"])
 
-    The override used to change only the index type, leaving the instance's
-    metric (and therefore ``_should_normalize`` and ``_parse_output``) on the
-    constructor-time value.
-    """
+    results = store.search(query="", vectors=[1.0, 0.0], top_k=2)
 
-    def test_create_col_cosine_override_updates_strategy(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            store = FAISS(
-                collection_name="override_col",
-                path=os.path.join(temp_dir, "override"),
-                distance_strategy="euclidean",
-                embedding_model_dims=2,
-            )
+    assert store.col_info()["distance"] == distance
+    assert [r.id for r in results] == expected_ids
+    assert [r.score for r in results] == pytest.approx(expected_scores, abs=1e-5)
 
-            store.create_col("override_col", distance="cosine")
 
-            assert store.distance_strategy == "cosine"
-            assert store.col_info()["distance"] == "cosine"
-            assert store._should_normalize()
+def test_failed_create_col_preserves_distance(tmp_path):
+    store = FAISS(collection_name="original", path=str(tmp_path / "override"), embedding_model_dims=2)
+    with patch.object(faiss, "IndexFlatIP", side_effect=RuntimeError("index creation failed")):
+        with pytest.raises(RuntimeError, match="index creation failed"):
+            store.create_col("new", distance="cosine")
 
-    def test_create_col_cosine_override_scores_as_cosine(self):
-        # Same vectors as the constructor-time cosine test. Without applying
-        # the override, the inner-product index is scored as euclidean
-        # (1 / (1 + raw), no normalization) instead of cosine.
-        with tempfile.TemporaryDirectory() as temp_dir:
-            store = FAISS(
-                collection_name="override_col2",
-                path=os.path.join(temp_dir, "override2"),
-                distance_strategy="euclidean",
-                embedding_model_dims=2,
-            )
-            store.create_col("override_col2", distance="cosine")
-
-            store.insert(
-                vectors=[[0.1, 0.0], [0.5, 0.5]],
-                payloads=[{"name": "A"}, {"name": "B"}],
-                ids=["A", "B"],
-            )
-
-            results = store.search(query="", vectors=[1.0, 0.0], top_k=2)
-
-            assert [r.id for r in results] == ["A", "B"]
-            assert results[0].score == pytest.approx(1.0, abs=1e-5)
-            assert results[1].score == pytest.approx(0.70710677, abs=1e-5)
+    assert store.col_info()["distance"] == "euclidean"
+    assert store.collection_name == "original"
