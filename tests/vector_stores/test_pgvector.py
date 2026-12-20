@@ -2160,6 +2160,36 @@ class TestPGVector(unittest.TestCase):
         self.assertEqual(self.mock_cursor.execute.call_args.args[1], ([0.4, 0.5, 0.6], "existing-id"))
         self.assertIsNone(pgvector.update("existing-id"))
 
+    @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
+    @patch('mem0.vector_stores.pgvector.ConnectionPool')
+    @patch.object(PGVector, '_get_cursor')
+    def test_search_preserves_negative_cosine_similarity_for_antipodal_vectors(
+        self, mock_get_cursor, mock_connection_pool
+    ):
+        """Antipodal vectors (cosine distance 2.0) must return -1.0, not clamp to 0.0."""
+        mock_get_cursor.return_value.__enter__.return_value = self.mock_cursor
+        self.mock_cursor.fetchall.side_effect = [
+            [("test_collection",)],
+            [
+                ("ortho-id", 1.0, {"tag": "ortho"}),
+                ("opposite-id", 2.0, {"tag": "opposite"}),
+            ],
+        ]
+        pgvector = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=4,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+        )
+        results = pgvector.search(query="q", vectors=[1.0, 0.0, 0.0, 0.0], top_k=10)
+        scores = {r.payload["tag"]: r.score for r in results}
+        self.assertEqual(scores, {"ortho": 0.0, "opposite": -1.0})
+
     # Enhanced Tests for Connection String Handling
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
     @patch('mem0.vector_stores.pgvector.ConnectionPool')
