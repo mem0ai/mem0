@@ -1,4 +1,4 @@
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from mem0.configs.llms.base import BaseLlmConfig
 
@@ -33,6 +33,7 @@ class OpenAIConfig(BaseLlmConfig):
         store: Optional[bool] = None,
         # Response monitoring callback
         response_callback: Optional[Callable[[Any, dict, dict], None]] = None,
+        default_headers: Optional[Dict[str, str]] = None,
     ):
         """
         Initialize OpenAI configuration.
@@ -63,6 +64,7 @@ class OpenAIConfig(BaseLlmConfig):
                 avoids leaking the field into OpenAI-compatible backends that
                 reject unknown fields (Gemini, Groq, vLLM, etc.).
             response_callback: Optional callback for monitoring LLM responses.
+            default_headers: Extra headers sent with every OpenAI request, defaults to None
         """
         # Initialize base parameters
         super().__init__(
@@ -81,6 +83,7 @@ class OpenAIConfig(BaseLlmConfig):
 
         # OpenAI-specific parameters
         self.openai_base_url = openai_base_url
+        self.default_headers = default_headers
         self.models = models
         self.route = route
         self.openrouter_base_url = openrouter_base_url
