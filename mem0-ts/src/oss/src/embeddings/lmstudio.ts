@@ -44,9 +44,15 @@ export class LMStudioEmbedder implements Embedder {
         input: normalized,
         encoding_format: "float",
       });
-      return response.data
+      const embeddings = response.data
         .sort((a, b) => a.index - b.index)
         .map((item) => item.embedding);
+      if (embeddings.length !== texts.length) {
+        throw new Error(
+          `LM Studio embedBatch() returned ${embeddings.length} embeddings for ${texts.length} texts using model '${this.model}'`,
+        );
+      }
+      return embeddings;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`LM Studio embedder failed: ${message}`);
