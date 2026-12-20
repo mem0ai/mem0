@@ -237,50 +237,37 @@ def test_enable_sampling_parameters_respects_explicit_override(mock_anthropic_cl
     assert "top_p" not in call_kwargs
 
 
-def test_sampling_params_dropped_when_sdk_create_does_not_accept_them(mock_anthropic_client):
-    """The installed SDK may not accept temperature/top_p; they must not be forwarded then."""
-    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
+@pytest.mark.parametrize("temperature, top_p", [(0.5, None), (None, 0.8)])
+def test_sampling_params_dropped_for_strict_sdk_signature(mock_anthropic_client, temperature, top_p):
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=temperature, top_p=top_p)
     llm = AnthropicLLM(config)
 
-    calls = {}
-
     def create(*, model, messages, max_tokens, system=None):
-        calls.update(model=model, max_tokens=max_tokens)
         return Mock(content=[Mock(type="text", text="Hello!")])
 
     mock_anthropic_client.messages.create = create
 
     assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "Hello!"
-    assert "temperature" not in calls
 
 
 def test_sampling_params_kept_when_sdk_create_accepts_them(mock_anthropic_client):
     config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
     llm = AnthropicLLM(config)
 
-    calls = {}
-
     def create(*, model, messages, max_tokens, temperature=None, system=None):
-        calls.update(temperature=temperature)
+        assert temperature == 0.5
         return Mock(content=[Mock(type="text", text="Hello!")])
 
     mock_anthropic_client.messages.create = create
 
-    llm.generate_response([{"role": "user", "content": "Hi"}])
-    assert calls["temperature"] == 0.5
+    assert llm.generate_response([{"role": "user", "content": "Hi"}]) == "Hello!"
 
 
 def test_sampling_params_kept_when_sdk_create_takes_kwargs(mock_anthropic_client):
-    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=0.5)
+    config = AnthropicConfig(model="claude-opus-4-6", api_key="test-key", temperature=None, top_p=0.8)
     llm = AnthropicLLM(config)
-
-    calls = {}
-
-    def create(*args, **kwargs):
-        calls.update(kwargs)
-        return Mock(content=[Mock(type="text", text="Hello!")])
-
-    mock_anthropic_client.messages.create = create
+    mock_anthropic_client.messages.create.return_value = Mock(content=[Mock(type="text", text="Hello!")])
 
     llm.generate_response([{"role": "user", "content": "Hi"}])
-    assert calls["temperature"] == 0.5
+
+    assert mock_anthropic_client.messages.create.call_args.kwargs["top_p"] == 0.8
