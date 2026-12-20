@@ -1,4 +1,5 @@
 import logging
+import uuid
 from importlib.metadata import version
 from typing import Any, Dict, List, Optional
 
@@ -138,7 +139,8 @@ class MongoDB(VectorStoreBase):
         logger.info(f"Inserting {len(vectors)} vectors into collection '{self.collection_name}'.")
 
         data = []
-        for vector, payload, _id in zip(vectors, payloads or [{}] * len(vectors), ids or [None] * len(vectors)):
+        ids = ids or [str(uuid.uuid4()) for _ in vectors]
+        for vector, payload, _id in zip(vectors, payloads or [{}] * len(vectors), ids):
             document = {"_id": _id, "embedding": vector, "payload": payload}
             data.append(document)
         try:
