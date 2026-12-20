@@ -209,6 +209,37 @@ class TestSQLiteManager:
         result_timestamps = [r["created_at"] for r in result]
         assert result_timestamps == sorted(timestamps)
 
+    def test_get_history_orders_mixed_utc_offsets_chronologically(self, sqlite_manager):
+        """created_at values carrying different UTC offsets must be ordered by instant."""
+        memory_id = "mixed-offsets"
+        sqlite_manager.add_history(
+            memory_id,
+            None,
+            "v1",
+            "ADD",
+            created_at="2026-01-01T10:00:00+08:00",
+            updated_at="2026-01-01T10:00:00+08:00",
+        )
+        sqlite_manager.add_history(
+            memory_id,
+            "v1",
+            "v3",
+            "UPDATE",
+            created_at="2026-01-01T09:00:00+00:00",
+            updated_at="2026-01-01T09:05:00+00:00",
+        )
+        sqlite_manager.add_history(
+            memory_id,
+            "v1",
+            "v2",
+            "UPDATE",
+            created_at="2026-01-01T10:00:00+08:00",
+            updated_at="2026-01-01T10:05:00+08:00",
+        )
+
+        result = sqlite_manager.get_history(memory_id)
+        assert [r["new_memory"] for r in result] == ["v1", "v2", "v3"]
+
     def test_migration_preserves_data(self, temp_db_path, sample_data):
         """Test that migration preserves existing data."""
         manager1 = SQLiteManager(temp_db_path)
