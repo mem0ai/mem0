@@ -216,6 +216,7 @@ export class Memory {
   private _initPromise: Promise<void>;
   private _initError?: Error;
   private _entityStore?: VectorStore;
+  private _entityStoreInit?: Promise<VectorStore>;
   private _closePromise?: Promise<void>;
 
   constructor(config: Partial<MemoryConfig> = {}) {
@@ -329,30 +330,47 @@ export class Memory {
   }
 
   private async getEntityStore(): Promise<VectorStore> {
-    if (!this._entityStore) {
-      const entityProvider = this.config.vectorStore.provider;
-      const entityCollectionName = `${this.collectionName}_entities`;
-      const entityConfig: VectorStoreConfig = {
-        ...this.config.vectorStore.config,
-        collectionName: entityCollectionName,
-      };
-      // For file-based stores (memory/SQLite), always use a separate DB for entities
-      if (entityProvider === "memory") {
-        const basePath = entityConfig.dbPath || getDefaultVectorStoreDbPath();
-        entityConfig.dbPath = basePath.replace(/\.db$/, "_entities.db");
-      }
-      if (entityProvider === "databricks") {
-        entityConfig.tableName = entityConfig.tableName
-          ? `${entityConfig.tableName}_entities`
-          : entityCollectionName;
-      }
-      this._entityStore = VectorStoreFactory.create(
-        entityProvider,
-        entityConfig,
-      );
-      await this._entityStore.initialize();
+    return (this._entityStoreInit ??= this._createEntityStore().then(
+      (store) => {
+        this._entityStore = store;
+        return store;
+      },
+      (error) => {
+        this._entityStoreInit = undefined;
+        throw error;
+      },
+    ));
+  }
+
+  private async _createEntityStore(): Promise<VectorStore> {
+    const entityProvider = this.config.vectorStore.provider;
+    const entityCollectionName = `${this.collectionName}_entities`;
+    const entityConfig: VectorStoreConfig = {
+      ...this.config.vectorStore.config,
+      collectionName: entityCollectionName,
+    };
+    // For file-based stores (memory/SQLite), always use a separate DB for entities
+    if (entityProvider === "memory") {
+      const basePath = entityConfig.dbPath || getDefaultVectorStoreDbPath();
+      entityConfig.dbPath = basePath.replace(/\.db$/, "_entities.db");
     }
-    return this._entityStore;
+    if (entityProvider === "databricks") {
+      entityConfig.tableName = entityConfig.tableName
+        ? `${entityConfig.tableName}_entities`
+        : entityCollectionName;
+    }
+    const store = VectorStoreFactory.create(entityProvider, entityConfig);
+    try {
+      await store.initialize();
+    } catch (error) {
+      try {
+        await store.close?.();
+      } catch (closeError) {
+        console.error("Entity store cleanup failed:", closeError);
+      }
+      throw error;
+    }
+    return store;
   }
 
   /**
@@ -1817,7 +1835,13 @@ export class Memory {
   }
 
   private async _closeVectorStores(): Promise<void> {
-    const stores = [this.vectorStore, this._entityStore];
+    const initializedEntityStore = await this._entityStoreInit?.catch(
+      () => undefined,
+    );
+    const stores = [
+      this.vectorStore,
+      initializedEntityStore ?? this._entityStore,
+    ];
     const results = await Promise.allSettled(
       stores.map(async (store) => store?.close?.()),
     );
@@ -1858,6 +1882,7 @@ export class Memory {
       console.error("Failed to close vector stores during reset:", error);
     });
     this._entityStore = undefined;
+    this._entityStoreInit = undefined;
 
     // Re-initialize factories/clients based on the original config.
     // Dimension is already set in this.config from the initial probe,

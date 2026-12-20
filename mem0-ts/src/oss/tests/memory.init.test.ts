@@ -168,6 +168,33 @@ describe("Memory - store lifecycle", () => {
     });
   }
 
+  test("search retries a failed entity store on the same Memory", async () => {
+    const mem = createPgMemory();
+    try {
+      await mem.history("init-primary");
+      mockClients[0].query.mockResolvedValue({ rows: [] });
+      mockQuery.mockRejectedValueOnce(
+        new Error("transient entity setup failure"),
+      );
+      const search = () =>
+        mem.search('"Ada Lovelace"', { filters: { user_id: "u1" } });
+
+      await expect(search()).resolves.toMatchObject({ results: [] });
+      expect(mockClients).toHaveLength(2);
+      expect(mockClients[1].query).toHaveBeenCalledTimes(1);
+
+      await expect(search()).resolves.toMatchObject({ results: [] });
+      expect(mockClients).toHaveLength(3);
+      expect(mockClients[1].end).toHaveBeenCalledTimes(1);
+      expect(mockClients[2].query).toHaveBeenCalledWith(
+        expect.stringContaining('FROM "memories_entities"'),
+        expect.any(Array),
+      );
+    } finally {
+      await mem.close();
+    }
+  });
+
   test("a failed setup query releases the connected client before retry", async () => {
     mockQuery.mockRejectedValueOnce(new Error("extension creation denied"));
     const mem = createPgMemory();
