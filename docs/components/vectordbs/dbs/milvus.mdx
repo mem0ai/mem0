@@ -6,6 +6,14 @@ description: "Use Milvus as an open-source vector database in Mem0, scalable fro
 
 ### Usage
 
+The Python example connects to a local Milvus server at `http://localhost:19530` with authentication disabled. Use Milvus 2.5 or later for a new collection. Mem0 creates a dense vector index and a sparse BM25 index for keyword search.
+
+Install Mem0 and PyMilvus, then set `OPENAI_API_KEY` for the default embedding and language models.
+
+```bash
+pip install mem0ai "pymilvus>=2.5,<2.6"
+```
+
 The TypeScript SDK loads the Milvus client lazily. Install it alongside `mem0ai` when you use this provider:
 
 ```bash
@@ -14,18 +22,15 @@ npm install @zilliz/milvus2-sdk-node
 
 <CodeGroup>
 ```python Python
-import os
 from mem0 import Memory
 
 config = {
     "vector_store": {
         "provider": "milvus",
         "config": {
-            "collection_name": "test",
+            "collection_name": "movie_memories",
             "embedding_model_dims": 1536,
-            "url": "127.0.0.1",
-            "token": "8e4b8ca8cf2c67",
-            "db_name": "my_database",
+            "url": "http://localhost:19530",
         }
     }
 }
@@ -67,9 +72,13 @@ await memory.add(messages, { userId: "alice", metadata: { category: "movies" } }
 ```
 </CodeGroup>
 
+<Note>
+  The Python provider reuses existing collections without changing their schema. If your Mem0 collection lacks the `text` and `sparse` fields, dense search still works, but BM25 keyword search is disabled. Use a new collection name to try hybrid search without modifying the original collection.
+</Note>
+
 ### Config
 
-Here are the parameters available for configuring Milvus:
+Use a full URI for `url`, including the scheme. For an authenticated deployment, supply `token` from your environment. To use an existing non-default database, set `db_name` in Python or `dbName` in TypeScript.
 
 <Tabs>
 <Tab title="Python">
