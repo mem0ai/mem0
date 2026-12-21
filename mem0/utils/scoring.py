@@ -71,8 +71,8 @@ def score_and_rank(
         semantic_score is taken from the result's score field.
         combined = (semantic + bm25 + entity_boost) / max_possible
 
-    Threshold gates the semantic score BEFORE combining -- candidates
-    below the threshold are excluded even if BM25/entity would boost them.
+    Either semantic similarity or an entity boost can meet the threshold.
+    BM25 contributes to ranking after this check.
 
     The divisor adapts based on which signals are active:
         - Semantic only: max_possible = 1.0
@@ -84,7 +84,7 @@ def score_and_rank(
         semantic_results: Candidate memories from vector search.
         bm25_scores: Normalized keyword scores keyed by memory ID.
         entity_boosts: Entity-link boosts keyed by memory ID.
-        threshold: Minimum semantic score required before hybrid scoring.
+        threshold: Minimum semantic score or entity boost before hybrid scoring.
         top_k: Maximum number of results to return.
         explain: Include score_details in each result when true.
 
@@ -108,13 +108,12 @@ def score_and_rank(
             continue
 
         semantic_score = result.get("score") or 0.0
-        if semantic_score < threshold:
+        mem_id_str = str(mem_id)
+        entity_boost = entity_boosts.get(mem_id_str, 0.0)
+        if semantic_score < threshold and (not entity_boost or entity_boost < threshold):
             continue
 
-        mem_id_str = str(mem_id)
         bm25_score = bm25_scores.get(mem_id_str, 0.0)
-        entity_boost = entity_boosts.get(mem_id_str, 0.0)
-
         raw_combined = semantic_score + bm25_score + entity_boost
         combined = min(raw_combined / max_possible, 1.0)
 

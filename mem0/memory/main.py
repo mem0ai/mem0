@@ -10,6 +10,8 @@ import uuid
 import warnings
 from copy import deepcopy
 from datetime import date, datetime, timezone
+from heapq import nlargest
+from itertools import chain
 from typing import Any, Dict, Optional
 
 from pydantic import ValidationError
@@ -22,8 +24,9 @@ from mem0.configs.prompts import (
     PROCEDURAL_MEMORY_SYSTEM_PROMPT,
     generate_additive_extraction_prompt,
 )
-from mem0.exceptions import LLMError, VectorStoreError
+from mem0.exceptions import LLMError
 from mem0.exceptions import ValidationError as Mem0ValidationError
+from mem0.exceptions import VectorStoreError
 from mem0.memory.base import MemoryBase
 from mem0.memory.notices import (
     PERFORMANCE_SLOW_QUERY_THRESHOLD_SECONDS,
@@ -437,6 +440,25 @@ def _normalize_expiration_date(value: Any) -> Optional[str]:
         except ValueError as exc:
             raise ValueError("expiration_date must be a valid date in YYYY-MM-DD format.") from exc
     raise ValueError("expiration_date must be a date string in YYYY-MM-DD format.")
+
+
+def _search_entity_candidates(store, embeddings, filters, semantic_results, entity_boosts, threshold, limit):
+    """Fetch missing entity hits in one bounded query with the original search filters."""
+    search_by_ids = getattr(store, "_search_by_ids", None)
+    if search_by_ids is None:
+        return []
+
+    seen = {str(hit.id) for hit in semantic_results}
+    missing = (mid for mid, boost in entity_boosts.items() if mid not in seen and boost >= threshold)
+    ids = nlargest(limit, missing, key=entity_boosts.get)
+    if not ids:
+        return []
+
+    try:
+        return search_by_ids(vectors=embeddings, ids=ids, filters=filters)
+    except Exception as exc:
+        logger.warning("Entity candidate search failed: %s", exc)
+        return []
 
 
 def _payload_is_expired(payload: Optional[Dict[str, Any]]) -> bool:
@@ -1677,9 +1699,14 @@ class Memory(MemoryBase):
         if query_entities:
             entity_boosts = self._compute_entity_boosts(query_entities, filters)
 
-        # Step 7: Build candidate set from semantic results
+        # Step 7: Apply the same expiration rules to semantic and entity hits.
+        entity_results = []
+        if entity_boosts:
+            entity_results = _search_entity_candidates(
+                self.vector_store, embeddings, filters, semantic_results, entity_boosts, threshold, internal_limit
+            )
         candidates = []
-        for mem in semantic_results:
+        for mem in chain(semantic_results, entity_results):
             payload = mem.payload if hasattr(mem, 'payload') else {}
             if not show_expired and _payload_is_expired(payload):
                 continue
@@ -3366,9 +3393,21 @@ class AsyncMemory(MemoryBase):
         if query_entities:
             entity_boosts = await self._compute_entity_boosts_async(query_entities, filters)
 
-        # Step 7: Build candidate set from semantic results
+        # Step 7: Apply the same expiration rules to semantic and entity hits.
+        entity_results = []
+        if entity_boosts:
+            entity_results = await asyncio.to_thread(
+                _search_entity_candidates,
+                self.vector_store,
+                embeddings,
+                filters,
+                semantic_results,
+                entity_boosts,
+                threshold,
+                internal_limit,
+            )
         candidates = []
-        for mem in semantic_results:
+        for mem in chain(semantic_results, entity_results):
             payload = mem.payload if hasattr(mem, 'payload') else {}
             if not show_expired and _payload_is_expired(payload):
                 continue
