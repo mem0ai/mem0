@@ -176,6 +176,8 @@ console.log(results.results[0].score_details);
 
 Each result includes `score_details` with the semantic score, normalized BM25 score, entity boost, raw combined score, maximum possible score, final score, and threshold used for filtering. The field is omitted unless `explain` is enabled, so existing response shapes stay unchanged.
 
+In the Python OSS SDK, a memory qualifies when its semantic score or its entity boost reaches `threshold`. With Qdrant, Mem0 also checks linked memories outside the initial semantic results using the same filters. The final score combines the available signals, so it can be lower than `threshold`.
+
 ## Filter patterns
 
 Filters help narrow down search results. Common use cases:
