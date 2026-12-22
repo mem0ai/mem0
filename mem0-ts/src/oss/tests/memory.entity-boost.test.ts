@@ -175,6 +175,43 @@ describe("Entity boost parallelism (#5214)", () => {
     expect(get).toHaveBeenCalledTimes(6);
   });
 
+  it("limits concurrent fallback reads and preserves tie order after a failed read", async () => {
+    const m = memory as any;
+    await m._ensureInitialized();
+    const ids = Array.from("abcdefgh");
+    m._entityStore = {
+      search: jest
+        .fn()
+        .mockResolvedValue([makeMatch("e1", 1, [...ids].reverse())]),
+    };
+    m.vectorStore.getByIds = undefined;
+
+    // Complete each group in reverse order once all reads in this turn have started.
+    const pending: Array<() => void> = [];
+    let peak = 0;
+    const get = jest.fn(async (id: string) => {
+      await new Promise<void>((resolve) => {
+        pending.push(resolve);
+        peak = Math.max(peak, pending.length);
+        if (pending.length === 1) {
+          queueMicrotask(() => {
+            for (const finish of pending.splice(0).reverse()) finish();
+          });
+        }
+      });
+      if (id === "b") throw new Error("Simulated read failure");
+      return { id, payload: { data: id, user_id: "alice" } };
+    });
+    m.vectorStore.get = get;
+    const { results } = await memory.search("Alice Chen", {
+      filters: { user_id: "alice" },
+      topK: ids.length,
+    });
+    expect(peak).toBe(4);
+    expect(get).toHaveBeenCalledTimes(ids.length);
+    expect(results.map((result) => result.id)).toEqual(Array.from("acdefgh"));
+  });
+
   it("ignores non-finite entity scores and malformed linked text", async () => {
     const m = memory as any;
     await m._ensureInitialized();

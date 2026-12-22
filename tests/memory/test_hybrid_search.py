@@ -1,6 +1,8 @@
 """Regression coverage for #5742 using the public search APIs and local Qdrant."""
 
 import inspect
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -159,6 +161,52 @@ async def test_single_id_fallback_is_bounded_and_fails_closed(memory, mocker):
             memory_id for memory_id in selected if memory_id not in {"0", "1", "2"}
         ]
         assert lookup.call_count == expected_reads
+
+
+@pytest.mark.asyncio
+async def test_fallback_limits_concurrent_reads_and_preserves_tie_order(memory, mocker):
+    store = memory.vector_store
+    mocker.patch.object(store, "get_by_ids", None)
+    ids = list("abcdefgh")
+    memory.entity_store.insert(
+        vectors=[[1.0, 0.0]],
+        ids=[str(uuid4())],
+        payloads=[dict(user_id="u", data="Alice", linked_memory_ids=ids[::-1])],
+    )
+
+    # Hold four reads open together, then let d finish before a. Timeouts only guard against deadlock.
+    first_four = threading.Barrier(4, timeout=5)
+    lock = threading.Lock()
+    d_finished = threading.Event()
+    active = peak = 0
+
+    def get(vector_id):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            if vector_id in ids[:4]:
+                first_four.wait()
+            if vector_id == "a" and not d_finished.wait(timeout=5):
+                raise TimeoutError("Expected d to finish before a")
+            if vector_id == "b":
+                raise TimeoutError("Simulated read failure")
+            return {"id": vector_id, "payload": dict(user_id="u", data=vector_id)}
+        finally:
+            with lock:
+                active -= 1
+            if vector_id == "d":
+                d_finished.set()
+
+    # An oversized pool can still exhibit a peak of four if the OS delays the fifth worker.
+    executor = mocker.spy(ThreadPoolExecutor, "__init__")
+    lookup = mocker.patch.object(store, "get", side_effect=get)
+    results = await search(memory, filters={"user_id": "u"}, top_k=len(ids))
+    assert executor.call_args.kwargs["max_workers"] == 4
+    assert peak == 4
+    assert lookup.call_count == len(ids)
+    assert [result["id"] for result in results] == list("acdefgh")
 
 
 @pytest.mark.asyncio
