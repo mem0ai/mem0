@@ -55,17 +55,23 @@ _RANGE_SQL_OPS = {
 }
 
 
-def _is_iso_datetime(value: object) -> bool:
-    """Return True if value is an ISO 8601 date or timestamp string (with '-' or ':')."""
+def _normalize_iso_datetime(value: object) -> Optional[str]:
+    """Return an ISO threshold PostgreSQL can cast, leaving digit-only strings numeric."""
     if not isinstance(value, str) or ("-" not in value and ":" not in value):
-        return False
+        return None
     from datetime import datetime
 
     try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return True
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (ValueError, TypeError):
-        return False
+        return None
+
+    # PostgreSQL rejects ISO week dates. Preserve the time suffix so PostgreSQL
+    # can round fractional seconds beyond Python's microsecond precision.
+    week_date = re.match(r"\d{4}-?W\d{2}(?:-?\d)?", value)
+    if week_date:
+        return parsed.date().isoformat() + value[week_date.end():]
+    return value
 
 
 def _build_filter_conditions(filters):
@@ -123,9 +129,10 @@ def _build_filter_conditions(filters):
                     params.extend([key, f"%{escaped}%"])
                 elif op in _RANGE_SQL_OPS:
                     sql_op = _RANGE_SQL_OPS[op]
-                    if _is_iso_datetime(op_value):
+                    iso_datetime = _normalize_iso_datetime(op_value)
+                    if iso_datetime is not None:
                         conditions.append(f"(payload->>%s)::timestamptz {sql_op} %s::timestamptz")
-                        params.extend([key, str(op_value)])
+                        params.extend([key, iso_datetime])
                     else:
                         try:
                             numeric_val = float(op_value)
