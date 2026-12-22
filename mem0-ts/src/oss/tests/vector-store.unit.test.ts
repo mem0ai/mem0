@@ -92,6 +92,28 @@ describe("MemoryVectorStore - search", () => {
     expect(results.every((r) => r.payload.user_id === "u2")).toBe(true);
   });
 
+  test("applies both inclusive range bounds during ordinary vector search", async () => {
+    const rangeStore = createStore();
+    try {
+      const priorities = [1, 2, 3, 4, 5];
+      await rangeStore.insert(
+        priorities.map(() => [1, 0, 0, 0]),
+        priorities.map(String),
+        priorities.map((priority) => ({ priority, data: String(priority) })),
+      );
+      const matches = await rangeStore.search([1, 0, 0, 0], 5, {
+        priority: { gte: 2, lte: 4 },
+      });
+      expect(matches.map((result) => result.id).sort()).toEqual([
+        "2",
+        "3",
+        "4",
+      ]);
+    } finally {
+      rangeStore.close();
+    }
+  });
+
   test("returns empty when filter matches nothing", async () => {
     const results = await store.search(vec([1, 0, 0, 0]), 10, {
       user_id: "nobody",

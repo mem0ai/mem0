@@ -58,9 +58,10 @@ ENTITY_BOOST_WEIGHT = 0.5
 
 
 def score_and_rank(
-    semantic_results: List[Dict[str, Any]],
-    bm25_scores: Dict[str, float],
+    candidates_by_id: Dict[str, Dict[str, Any]],
     entity_boosts: Dict[str, float],
+    *,
+    has_bm25: bool,
     threshold: float,
     top_k: int,
     explain: bool = False,
@@ -68,11 +69,9 @@ def score_and_rank(
     """Score candidates additively and return top-k results.
 
     For each candidate:
-        semantic_score is taken from the result's score field.
-        combined = (semantic + bm25 + entity_boost) / max_possible
+        combined = (max(0, semantic) + bm25 + entity_boost) / max_possible
 
-    Threshold gates the semantic score BEFORE combining -- candidates
-    below the threshold are excluded even if BM25/entity would boost them.
+    At least one individual signal must meet the threshold before combining.
 
     The divisor adapts based on which signals are active:
         - Semantic only: max_possible = 1.0
@@ -81,17 +80,16 @@ def score_and_rank(
         - Semantic + entity (no BM25): max_possible = 1.5
 
     Args:
-        semantic_results: Candidate memories from vector search.
-        bm25_scores: Normalized keyword scores keyed by memory ID.
+        candidates_by_id: Payload, semantic score and normalized BM25 score for each memory ID.
+        has_bm25: Whether the keyword search produced a positive score before expiration filtering.
         entity_boosts: Entity-link boosts keyed by memory ID.
-        threshold: Minimum semantic score required before hybrid scoring.
+        threshold: Minimum score required on any one signal.
         top_k: Maximum number of results to return.
         explain: Include score_details in each result when true.
 
     Returns:
         List of scored result dicts sorted by combined score descending.
     """
-    has_bm25 = bool(bm25_scores)
     has_entity = bool(entity_boosts)
 
     max_possible = 1.0
@@ -102,26 +100,24 @@ def score_and_rank(
 
     scored: List[Dict[str, Any]] = []
 
-    for result in semantic_results:
-        mem_id = result.get("id")
-        if mem_id is None:
+    for memory_id, candidate in candidates_by_id.items():
+        semantic_score = candidate.get("semantic_score") or 0.0
+        bm25_score = candidate.get("bm25_score", 0.0)
+        entity_boost = entity_boosts.get(memory_id, 0.0)
+
+        best_auxiliary = max(bm25_score, entity_boost)
+        if semantic_score < threshold and (best_auxiliary <= 0 or best_auxiliary < threshold):
             continue
 
-        semantic_score = result.get("score") or 0.0
-        if semantic_score < threshold:
-            continue
-
-        mem_id_str = str(mem_id)
-        bm25_score = bm25_scores.get(mem_id_str, 0.0)
-        entity_boost = entity_boosts.get(mem_id_str, 0.0)
-
-        raw_combined = semantic_score + bm25_score + entity_boost
-        combined = min(raw_combined / max_possible, 1.0)
+        # A negative similarity contributes as much as a missing semantic result.
+        # Keep the signed value for the threshold check above and for explain.
+        raw_combined = max(0.0, semantic_score) + bm25_score + entity_boost
+        combined = min(1.0, max(0.0, raw_combined / max_possible))
 
         scored_result = {
-            "id": mem_id_str,
+            "id": memory_id,
             "score": combined,
-            "payload": result.get("payload"),
+            "payload": candidate.get("payload"),
         }
         if explain:
             scored_result["score_details"] = {

@@ -77,10 +77,9 @@ export interface ScoredResult {
  * Score candidates additively and return top-k results.
  *
  * For each candidate:
- *   combined = (semantic + bm25 + entity_boost) / max_possible
+ *   combined = (max(0, semantic) + bm25 + entity_boost) / max_possible
  *
- * Threshold gates the semantic score BEFORE combining -- candidates
- * below the threshold are excluded even if BM25/entity would boost them.
+ * At least one individual signal must meet the threshold before combining.
  *
  * The divisor adapts based on which signals are active:
  *   - Semantic only: max_possible = 1.0
@@ -91,7 +90,7 @@ export interface ScoredResult {
  * @param semanticResults - Candidate results with id, score, and payload.
  * @param bm25Scores - Map of memory ID to normalized BM25 score.
  * @param entityBoosts - Map of memory ID to entity boost score.
- * @param threshold - Minimum semantic score to include a candidate.
+ * @param threshold - Minimum score required on any one signal.
  * @param topK - Maximum number of results to return.
  * @param explain - Include scoreDetails in each result when true.
  * @returns Sorted list of scored results, highest score first.
@@ -128,16 +127,22 @@ export function scoreAndRank(
     }
 
     const semanticScore = result.score ?? 0.0;
-    if (semanticScore < threshold) {
-      continue;
-    }
-
     const memIdStr = String(memId);
     const bm25Score = bm25Scores[memIdStr] ?? 0.0;
     const entityBoost = entityBoosts[memIdStr] ?? 0.0;
 
-    const rawCombined = semanticScore + bm25Score + entityBoost;
-    const combined = Math.min(rawCombined / maxPossible, 1.0);
+    const bestAuxiliary = Math.max(bm25Score, entityBoost);
+    if (
+      semanticScore < threshold &&
+      (bestAuxiliary <= 0 || bestAuxiliary < threshold)
+    ) {
+      continue;
+    }
+
+    // Keep the signed similarity for eligibility and explain. A negative
+    // similarity contributes as much as a missing semantic result.
+    const rawCombined = Math.max(0, semanticScore) + bm25Score + entityBoost;
+    const combined = Math.min(1, Math.max(0, rawCombined / maxPossible));
 
     const entry: ScoredResult = {
       id: memIdStr,
