@@ -193,6 +193,7 @@ export const MemoryConfigSchema = z.object({
       apiKey: z.string().optional(),
       model: z.union([z.string(), z.any()]).optional(),
       baseURL: z.string().optional(),
+      huggingfaceBaseUrl: z.string().optional(),
       embeddingDims: z.number().optional(),
       url: z.string().optional(),
       vertexCredentialsJson: z.string().optional(),
