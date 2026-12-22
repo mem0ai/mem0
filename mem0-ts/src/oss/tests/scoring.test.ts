@@ -8,6 +8,33 @@ describe("scoreAndRank", () => {
     { id: "b", score: 0.5, payload: { data: "mem b" } },
   ];
 
+  it.each([
+    { signal: "BM25", bm25: 0.8, boost: 0, expected: 0.4 },
+    { signal: "entity", bm25: 0, boost: 0.5, expected: 1 / 3 },
+  ])(
+    "preserves the $signal contribution with negative similarity",
+    ({ bm25, boost, expected }) => {
+      const [result] = scoreAndRank(
+        [{ ...results[0], score: -1 }],
+        bm25 ? { a: bm25 } : {},
+        boost ? { a: boost } : {},
+        0.1,
+        1,
+        true,
+      );
+      expect(result.score).toBeCloseTo(expected);
+      expect(result.scoreDetails?.semanticScore).toBe(-1);
+      expect(result.scoreDetails?.rawScore).toBeCloseTo(bm25 + boost);
+      expect(result.scoreDetails?.finalScore).toBe(result.score);
+    },
+  );
+
+  it("rejects negative similarity alone even at zero threshold", () => {
+    expect(scoreAndRank([{ ...results[0], score: -1 }], {}, {}, 0, 1)).toEqual(
+      [],
+    );
+  });
+
   it("omits scoreDetails by default", () => {
     const scored = scoreAndRank(results, {}, {}, 0.1, 10);
     expect(scored[0].scoreDetails).toBeUndefined();

@@ -125,6 +125,25 @@ class TestScoreAndRank:
         scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=10)
         assert scored == []
 
+    @pytest.mark.parametrize(
+        ("bm25_score", "entity_boosts", "expected_score"),
+        [(0.8, {}, 0.4), (0.0, {"a": 0.5}, 1 / 3)],
+    )
+    def test_negative_similarity_preserves_independent_signal(self, bm25_score, entity_boosts, expected_score):
+        candidates = {"a": {"semantic_score": -1.0, "bm25_score": bm25_score, "payload": {"data": "memory"}}}
+        scored = score_and_rank(
+            candidates, entity_boosts, has_bm25=bool(bm25_score), threshold=0.1, top_k=1, explain=True
+        )
+        assert scored[0]["score"] == pytest.approx(expected_score)
+        details = scored[0]["score_details"]
+        assert details["semantic_score"] == -1.0
+        assert details["raw_score"] == pytest.approx(bm25_score + entity_boosts.get("a", 0.0))
+        assert details["final_score"] == scored[0]["score"]
+
+    def test_negative_similarity_alone_fails_even_at_zero_threshold(self):
+        candidates = {"a": {"semantic_score": -1.0, "bm25_score": 0.0, "payload": {"data": "memory"}}}
+        assert score_and_rank(candidates, {}, has_bm25=False, threshold=0.0, top_k=1) == []
+
     def test_score_clamped_to_1(self):
         candidates = {"a": {"semantic_score": 1.0, "bm25_score": 1.0, "payload": {}}}
         entity = {"a": 0.5}

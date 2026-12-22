@@ -77,7 +77,7 @@ export interface ScoredResult {
  * Score candidates additively and return top-k results.
  *
  * For each candidate:
- *   combined = (semantic + bm25 + entity_boost) / max_possible
+ *   combined = (max(0, semantic) + bm25 + entity_boost) / max_possible
  *
  * At least one individual signal must meet the threshold before combining.
  *
@@ -139,8 +139,10 @@ export function scoreAndRank(
       continue;
     }
 
-    const rawCombined = semanticScore + bm25Score + entityBoost;
-    const combined = Math.min(rawCombined / maxPossible, 1.0);
+    // Keep the signed similarity for eligibility and explain. A negative
+    // similarity contributes as much as a missing semantic result.
+    const rawCombined = Math.max(0, semanticScore) + bm25Score + entityBoost;
+    const combined = Math.min(1, Math.max(0, rawCombined / maxPossible));
 
     const entry: ScoredResult = {
       id: memIdStr,

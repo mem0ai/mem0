@@ -69,7 +69,7 @@ def score_and_rank(
     """Score candidates additively and return top-k results.
 
     For each candidate:
-        combined = (semantic + bm25 + entity_boost) / max_possible
+        combined = (max(0, semantic) + bm25 + entity_boost) / max_possible
 
     At least one individual signal must meet the threshold before combining.
 
@@ -109,8 +109,10 @@ def score_and_rank(
         if semantic_score < threshold and (best_auxiliary <= 0 or best_auxiliary < threshold):
             continue
 
-        raw_combined = semantic_score + bm25_score + entity_boost
-        combined = min(raw_combined / max_possible, 1.0)
+        # A negative similarity contributes as much as a missing semantic result.
+        # Keep the signed value for the threshold check above and for explain.
+        raw_combined = max(0.0, semantic_score) + bm25_score + entity_boost
+        combined = min(1.0, max(0.0, raw_combined / max_possible))
 
         scored_result = {
             "id": memory_id,

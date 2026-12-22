@@ -176,9 +176,11 @@ console.log(results.results[0].score_details);
 
 Each result includes `score_details` with the semantic score, normalized BM25 score, entity boost, raw combined score, maximum possible score, final score, and threshold used for filtering. The field is omitted unless `explain` is enabled, so existing response shapes stay unchanged.
 
-OSS search considers semantic hits, keyword hits, and memories linked to matching entities. A memory qualifies when at least one individual signal reaches `threshold` (default `0.1`). Search ranks qualifying memories by their combined score, which can be lower than the threshold. A memory outside the semantic results contributes zero to the semantic part of its score.
+OSS search considers semantic hits, keyword hits, and memories linked to matching entities. A memory qualifies when at least one individual signal reaches `threshold` (default `0.1`). The final score ranges from 0 to 1 and can be lower than the threshold. Missing or negative semantic similarity contributes zero to the combined score. When you enable `explain`, the semantic score shows the original signed similarity when available.
 
-Entity lookups reuse the search filters and expiration settings. Qdrant, pgvector, and the TypeScript in-memory store support filtered batch lookups. For simple equality filters, other stores look up at most one linked memory per requested result, up to 60 lookups per search. With more complex filters, those stores apply entity boosts only to memories already found by semantic or keyword search.
+Entity lookups reuse the search filters and expiration settings. Qdrant, pgvector, and the TypeScript in-memory store fetch up to `max(4 * top_k, 60)` additional linked IDs in one batch. For simple equality filters, other stores look up at most one linked memory per requested result, up to 60 lookups per search. With more complex filters, those stores apply entity boosts only to memories already found by semantic or keyword search.
+
+Search selects linked IDs by boost before checking memory metadata and expiration. Missing, filtered, or expired memories can use up the lookup budget, so eligible memories outside that window can be missed.
 
 ## Filter patterns
 

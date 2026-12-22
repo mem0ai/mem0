@@ -114,11 +114,14 @@ describe("Entity boost parallelism (#5214)", () => {
     const batch = jest.spyOn(m.vectorStore, "getByIds");
     for (const topK of [15, 16]) {
       const { results } = await memory.search("Alice Chen", { filters, topK });
-      expect(results.slice(0, 2).map((hit) => hit.id)).toEqual([
-        "Alice Chen",
-        "linked",
-      ]);
-      expect(new Set(results.map((hit) => hit.id)).size).toBe(topK);
+      const resultIds = results.map((result) => result.id);
+      expect(resultIds.slice(0, 2)).toEqual(["Alice Chen", "linked"]);
+      expect(resultIds).toHaveLength(topK);
+      expect(new Set(resultIds).size).toBe(topK);
+      expect(resultIds).not.toContain("wrong user");
+      expect(resultIds).not.toContain("wrong priority");
+      expect(resultIds).not.toContain("expired");
+      expect(resultIds).not.toContain("missing");
     }
     const strict = await memory.search("Alice Chen", {
       filters,
@@ -128,6 +131,19 @@ describe("Entity boost parallelism (#5214)", () => {
     expect(strict.results.map((hit) => hit.id)).toEqual(["Alice Chen"]);
     expect(batch).toHaveBeenCalledTimes(2);
     expect(batch.mock.calls[0][0]).toEqual([...ids.slice(1), "missing"].sort());
+
+    // Exclude the low-scoring filler rows so we can check the entire eligible set.
+    const includingExpired = await memory.search("Alice Chen", {
+      filters,
+      topK: 15,
+      threshold: 0.3,
+      showExpired: true,
+    });
+    expect(includingExpired.results.map((result) => result.id).sort()).toEqual([
+      "Alice Chen",
+      "expired",
+      "linked",
+    ]);
   });
 
   it("bounds individual reads and skips filters that cannot be checked locally", async () => {
