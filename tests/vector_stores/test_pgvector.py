@@ -1,4 +1,5 @@
 import importlib
+import json
 import sys
 import unittest
 import uuid
@@ -2173,6 +2174,7 @@ class TestPGVector(unittest.TestCase):
             [
                 ("ortho-id", 1.0, {"tag": "ortho"}),
                 ("opposite-id", 2.0, {"tag": "opposite"}),
+                ("zero-id", float("nan"), {"tag": "zero"}),
             ],
         ]
         pgvector = PGVector(
@@ -2188,7 +2190,8 @@ class TestPGVector(unittest.TestCase):
         )
         results = pgvector.search(query="q", vectors=[1.0, 0.0, 0.0, 0.0], top_k=10)
         scores = {r.payload["tag"]: r.score for r in results}
-        self.assertEqual(scores, {"ortho": 0.0, "opposite": -1.0})
+        self.assertEqual(scores, {"ortho": 0.0, "opposite": -1.0, "zero": 0.0})
+        json.dumps(scores, allow_nan=False)
 
     # Enhanced Tests for Connection String Handling
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
