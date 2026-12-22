@@ -47,6 +47,33 @@ OPERATOR_SQL_MAP = {
 }
 
 
+_RANGE_SQL_OPS = {
+    "gt": ">",
+    "gte": ">=",
+    "lt": "<",
+    "lte": "<=",
+}
+
+
+def _normalize_iso_datetime(value: object) -> Optional[str]:
+    """Return an ISO threshold PostgreSQL can cast, leaving digit-only strings numeric."""
+    if not isinstance(value, str) or ("-" not in value and ":" not in value):
+        return None
+    from datetime import datetime
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+
+    # PostgreSQL rejects ISO week dates. Preserve the time suffix so PostgreSQL
+    # can round fractional seconds beyond Python's microsecond precision.
+    week_date = re.match(r"\d{4}-?W\d{2}(?:-?\d)?", value)
+    if week_date:
+        return parsed.date().isoformat() + value[week_date.end():]
+    return value
+
+
 def _build_filter_conditions(filters):
     """Translate a processed filter dict into SQL WHERE fragments and parameter list."""
     conditions = []
@@ -100,6 +127,21 @@ def _build_filter_conditions(filters):
                     escaped = str(op_value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
                     conditions.append(template + " ESCAPE '\\'")
                     params.extend([key, f"%{escaped}%"])
+                elif op in _RANGE_SQL_OPS:
+                    sql_op = _RANGE_SQL_OPS[op]
+                    iso_datetime = _normalize_iso_datetime(op_value)
+                    if iso_datetime is not None:
+                        conditions.append(f"(payload->>%s)::timestamptz {sql_op} %s::timestamptz")
+                        params.extend([key, iso_datetime])
+                    else:
+                        try:
+                            numeric_val = float(op_value)
+                        except (ValueError, TypeError):
+                            conditions.append(f"payload->>%s {sql_op} %s")
+                            params.extend([key, str(op_value)])
+                        else:
+                            conditions.append(template)
+                            params.extend([key, numeric_val])
                 else:
                     conditions.append(template)
                     if is_numeric:
