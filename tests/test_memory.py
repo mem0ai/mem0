@@ -39,13 +39,15 @@ def test_create_memory(memory_client):
     assert result["results"][0]["memory"] == data
 
 
-@pytest.mark.parametrize("provider", ["s3_vectors", "pinecone", "azure_ai_search"])
+@pytest.mark.parametrize("provider", ["s3_vectors", "pinecone"])
 def test_entity_collection_name_uses_dash_where_underscores_are_invalid(provider):
     assert _entity_collection_name(provider, "test-index") == "test-index-entities"
 
 
-def test_entity_collection_name_keeps_underscore_for_other_stores():
-    assert _entity_collection_name("qdrant", "mem0") == "mem0_entities"
+# Azure AI Search allows underscores, so existing "<collection>_entities" indexes keep their name.
+@pytest.mark.parametrize("provider", ["qdrant", "azure_ai_search"])
+def test_entity_collection_name_keeps_underscore_for_other_stores(provider):
+    assert _entity_collection_name(provider, "mem0") == "mem0_entities"
 
 
 def test_get_memory(memory_client):
