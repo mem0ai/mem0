@@ -54,7 +54,7 @@ Here are the parameters available for configuring FAISS:
 | `collection_name` | The name of the collection | `mem0` |
 | `path` | Path to store FAISS index and metadata | `/tmp/faiss/<collection_name>` |
 | `distance_strategy` | Distance metric strategy to use (options: 'euclidean', 'inner_product', 'cosine') | `euclidean` |
-| `normalize_L2` | Whether to normalize L2 vectors (only applicable for euclidean distance) | `False` |
+| `normalize_L2` | Normalize stored vectors and queries to unit length for `euclidean` distance | `False` |
 | `embedding_model_dims` | Dimensions of the embedding model | `1536` |
 
 ### Performance Considerations
@@ -68,10 +68,14 @@ FAISS offers several advantages for vector search:
 
 ### Distance Strategies
 
-FAISS in mem0 supports three distance strategies:
+Choose `distance_strategy` based on whether vector magnitude should affect the ranking.
 
-- **euclidean**: L2 distance, suitable for most embedding models
-- **inner_product**: Dot product similarity, useful for some specialized embeddings
-- **cosine**: Cosine similarity, best for comparing semantic similarity regardless of vector magnitude
+| Strategy | How Mem0 compares vectors | Effect of `normalize_L2` |
+| --- | --- | --- |
+| `euclidean` | Ranks by squared L2 distance and returns `1 / (1 + squared_distance)` as the score | Set to `True` to normalize vectors before insertion and queries before search. |
+| `inner_product` | Returns the dot product of the supplied vectors | Ignored. Vector magnitude can affect the ranking. |
+| `cosine` | Computes the dot product after normalizing both stored and query vectors | Ignored. Mem0 always normalizes for cosine similarity. |
 
-When using `cosine` or `inner_product` with normalized vectors, you may want to set `normalize_L2=True` for better results.
+For example, take a query `[2, 0]` and two stored vectors, A = `[1, 0]` and B = `[3, 4]`. With `inner_product`, B ranks first (6 versus 2). With `cosine`, A ranks first (1 versus 0.6) because it points in the same direction as the query. Setting `normalize_L2=True` leaves both rankings unchanged.
+
+Use the same strategy and normalization settings when reopening an index. To change how stored vectors are normalized, build a new index from the original vectors.
