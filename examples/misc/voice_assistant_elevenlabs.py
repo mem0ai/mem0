@@ -19,6 +19,7 @@ You must also have:
 - Python packages: openai, elevenlabs, crewai, mem0ai, pyaudio
 """
 
+import os
 import tempfile
 import wave
 
@@ -32,6 +33,7 @@ from mem0 import MemoryClient
 
 # ------------------ SETUP ------------------
 USER_ID = "Alex"
+ELEVENLABS_VOICE_ID = os.getenv("ELEVENLABS_VOICE_ID", "6WwXjDDEMyNmFG95zycZ")
 openai_client = OpenAI()
 tts_client = ElevenLabs()
 memory_client = MemoryClient()
@@ -196,7 +198,7 @@ def get_agent_response(user_input):
 def speak_response(text):
     print(f"🤖 Agent: {text}")
     audio = tts_client.text_to_speech.convert(
-        text=text, voice_id="JBFqnCBsd6RMkjVDRZzb", model_id="eleven_multilingual_v2", output_format="mp3_44100_128"
+        text=text, voice_id=ELEVENLABS_VOICE_ID, model_id="eleven_multilingual_v2", output_format="mp3_44100_128"
     )
     play(audio)
 
