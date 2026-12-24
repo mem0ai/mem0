@@ -238,9 +238,14 @@ class FAISS(VectorStoreBase):
             self.docstore = {}
             self.index_to_id = {}
             # Reset index to avoid ntotal vs mapping shift (corrupted json) or None
-            # leaving store unusable (corrupted faiss). Start clean.
+            # leaving store unusable (corrupted faiss). Start clean, but keep the old
+            # files: one of them is often intact and create_col() saves over both.
             self.index = None
             try:
+                for old_path in (index_path, docstore_path.replace(".pkl", ".json")):
+                    if os.path.exists(old_path):
+                        os.replace(old_path, f"{old_path}.corrupt")
+                        logger.warning(f"Kept unreadable FAISS store file as {old_path}.corrupt")
                 self.create_col(self.collection_name)
             except Exception as ce:
                 logger.warning(f"Failed to recover FAISS store after load failure: {ce}")
@@ -270,14 +275,11 @@ class FAISS(VectorStoreBase):
             }
             with open(tmp_json, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
-            # Flush to disk before rename
-            try:
+                # Flush to disk before rename
                 f.flush()
                 os.fsync(f.fileno())
-            except Exception:
-                pass
-            os.replace(tmp_index, index_path)
             os.replace(tmp_json, json_docstore_path)
+            os.replace(tmp_index, index_path)
 
         except Exception as e:
             logger.warning(f"Failed to save FAISS index: {e}")
