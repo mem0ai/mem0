@@ -12,11 +12,16 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import os
 import threading
 import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, List
+
+# mem0/memory/telemetry.py reads MEM0_TELEMETRY once at import and defaults to "True".
+# Default it off before any mem0 submodule is imported so telemetry stays opt-in.
+os.environ.setdefault("MEM0_TELEMETRY", "False")
 
 from agent.memory_provider import MemoryProvider, spawn_context_thread
 from agent.secret_scope import get_secret
