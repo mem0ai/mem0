@@ -3,6 +3,7 @@
  * Mocks LLM/Embedder at module level. No API keys needed.
  */
 /// <reference types="jest" />
+import { MongoDB } from "../src/vector_stores/mongodb";
 import { Memory } from "../src/memory";
 import type { MemoryConfig, SearchResult } from "../src/types";
 
@@ -130,5 +131,123 @@ describe("Memory - reset()", () => {
       filters: { user_id: userId },
     });
     expect(after.results).toHaveLength(0);
+  });
+});
+
+const mockQuery = jest.fn().mockResolvedValue({ rows: [] });
+const mockClients: { end: jest.Mock; query: jest.Mock }[] = [];
+jest.mock("pg", () => ({
+  Client: jest.fn().mockImplementation(() => {
+    const client = {
+      connect: jest.fn(),
+      query: jest.fn(mockQuery),
+      end: jest.fn(),
+    };
+    mockClients.push(client);
+    return client;
+  }),
+  escapeIdentifier: (name: string) => `"${name}"`,
+}));
+
+describe("Memory - store lifecycle", () => {
+  beforeEach(() => {
+    mockClients.length = 0;
+  });
+
+  function createPgMemory() {
+    return createMemory({
+      disableHistory: true,
+      vectorStore: {
+        provider: "pgvector",
+        config: {
+          collectionName: "memories",
+          dimension: 1536,
+          connectionString: "postgresql://localhost/test",
+        },
+      },
+    });
+  }
+
+  test("a failed setup query releases the connected client before retry", async () => {
+    mockQuery.mockRejectedValueOnce(new Error("extension creation denied"));
+    const mem = createPgMemory();
+    await mem["_initPromise"];
+    expect(mockClients).toHaveLength(1);
+    expect(mockClients[0].end).toHaveBeenCalledTimes(1);
+
+    await mem.history("retry");
+    expect(mockClients).toHaveLength(2);
+    expect(mockClients[1].end).not.toHaveBeenCalled();
+    await mem.close();
+    expect(mockClients[0].end).toHaveBeenCalledTimes(1);
+    expect(mockClients[1].end).toHaveBeenCalledTimes(1);
+  });
+
+  test("reset closes both pgvector clients and close preserves the new collection", async () => {
+    const mem = createPgMemory();
+    await mem.history("first");
+    await mem["getEntityStore"]();
+    expect(mockClients).toHaveLength(2);
+    await mem.reset();
+    expect(mockClients).toHaveLength(3);
+    const [primary, entities, replacement] = mockClients;
+    expect(primary.end).toHaveBeenCalledTimes(1);
+    expect(entities.end).toHaveBeenCalledTimes(1);
+    expect(replacement.end).not.toHaveBeenCalled();
+    replacement.query.mockClear();
+    await Promise.all([mem.close(), mem.close()]);
+    expect(replacement.end).toHaveBeenCalledTimes(1);
+    expect(replacement.query).not.toHaveBeenCalled();
+    expect(mockClients).toHaveLength(3);
+    await expect(mem.history("after")).rejects.toThrow("Memory is closed");
+    await expect(mem.reset()).rejects.toThrow("Memory is closed");
+  });
+
+  test("reset rebuilds a usable store even if the old client fails to close", async () => {
+    const mem = createPgMemory();
+    await mem.history("first");
+    const [primary] = mockClients;
+    primary.end.mockRejectedValueOnce(new Error("end failed"));
+
+    await expect(mem.reset()).resolves.toBeUndefined();
+    expect(primary.end).toHaveBeenCalledTimes(1);
+    expect(mockClients).toHaveLength(2);
+
+    const replacement = mockClients[1];
+    replacement.query.mockClear();
+    const id = "00000000-0000-0000-0000-000000000001";
+    await expect(mem.get(id)).resolves.toBeNull();
+    expect(replacement.query).toHaveBeenCalledWith(expect.any(String), [id]);
+    await mem.close();
+  });
+
+  test("closing immediately waits for initialization and closes history", async () => {
+    const mem = createMemory();
+    const historyClose = jest.spyOn(mem["db"], "close");
+    await mem.close();
+    expect(historyClose).toHaveBeenCalledTimes(1);
+    expect(mem["_entityStore"]).toBeUndefined();
+  });
+
+  test("a failed close still releases the other store and history", async () => {
+    const mem = createMemory({ disableHistory: true });
+    await mem.history("first");
+    const entities = await mem["getEntityStore"]();
+    const entityClose = jest.spyOn(entities, "close");
+    const historyClose = jest.spyOn(mem["db"], "close");
+    jest.spyOn(mem["vectorStore"], "close").mockImplementation(() => {
+      throw new Error("close failed");
+    });
+    await expect(mem.close()).rejects.toThrow("close failed");
+    expect(entityClose).toHaveBeenCalledTimes(1);
+    expect(historyClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("MongoDB leaves a caller-provided client open", async () => {
+    const client = { db: jest.fn(), close: jest.fn() };
+    const store = new MongoDB({ client, collectionName: "test" });
+    await store["ensureClient"]();
+    await store.close();
+    expect(client.close).not.toHaveBeenCalled();
   });
 });

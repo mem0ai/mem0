@@ -4,6 +4,13 @@ description: "Release notes for the Mem0 hosted platform: backend, dashboard, bi
 mode: "wide"
 ---
 
+<Update label="2026-12-04" description="">
+
+**Behavior Changes:**
+- **Search:** `search` now returns the current truth by default — superseded (corrected) memories are hidden, and a superseded hit is replaced by its latest active version so a correction never drops a fact from results. Pass `latest_only=false` to include the superseded history in search results. `get` is unchanged: it still returns superseded memories by default, labelled as history. See [Dream › How reads change](/platform/features/dream#how-reads-change-with-dream).
+
+</Update>
+
 <Update label="2026-05-13" description="">
 
 **New Features:**
