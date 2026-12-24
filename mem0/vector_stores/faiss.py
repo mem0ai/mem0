@@ -237,6 +237,18 @@ class FAISS(VectorStoreBase):
             logger.warning(f"Failed to load FAISS index: {e}")
             self.docstore = {}
             self.index_to_id = {}
+            # Reset index to avoid ntotal vs mapping shift (corrupted json) or None
+            # leaving store unusable (corrupted faiss). Start clean, but keep the old
+            # files: one of them is often intact and create_col() saves over both.
+            self.index = None
+            try:
+                for old_path in (index_path, docstore_path.replace(".pkl", ".json")):
+                    if os.path.exists(old_path):
+                        os.replace(old_path, f"{old_path}.corrupt")
+                        logger.warning(f"Kept unreadable FAISS store file as {old_path}.corrupt")
+                self.create_col(self.collection_name)
+            except Exception as ce:
+                logger.warning(f"Failed to recover FAISS store after load failure: {ce}")
 
     def _save(self):
         """Save FAISS index and docstore to disk using JSON format (secure)."""
@@ -248,7 +260,12 @@ class FAISS(VectorStoreBase):
             index_path = f"{self.path}/{self.collection_name}.faiss"
             json_docstore_path = f"{self.path}/{self.collection_name}.json"
 
-            faiss.write_index(self.index, index_path)
+            # Atomic save: write to temp files then rename to avoid truncated
+            # json when process is killed mid-dump (which triggers the
+            # index/docstore shift bug on next load).
+            tmp_index = f"{index_path}.tmp"
+            tmp_json = f"{json_docstore_path}.tmp"
+            faiss.write_index(self.index, tmp_index)
 
             # Save docstore as JSON (safe format, no code execution risk)
             # JSON keys must be strings, so convert int keys to str
@@ -256,8 +273,13 @@ class FAISS(VectorStoreBase):
                 "docstore": self.docstore,
                 "index_to_id": {str(k): v for k, v in self.index_to_id.items()},
             }
-            with open(json_docstore_path, "w", encoding="utf-8") as f:
+            with open(tmp_json, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
+                # Flush to disk before rename
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_json, json_docstore_path)
+            os.replace(tmp_index, index_path)
 
         except Exception as e:
             logger.warning(f"Failed to save FAISS index: {e}")
