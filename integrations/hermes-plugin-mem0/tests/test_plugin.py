@@ -284,3 +284,76 @@ def test_initialize_tolerates_non_numeric_sync_max_chars(plugin, monkeypatch):
     provider = plugin.Mem0MemoryProvider()
     provider.initialize("test-session")
     assert provider._sync_max_chars == plugin._SYNC_MSG_MAX_CHARS
+
+
+def test_oss_backend_defaults_custom_instructions_to_skip_management_actions(plugin, monkeypatch):
+    backend = importlib.import_module(f"{plugin.__name__}._backend")
+    memory = Mock()
+    monkeypatch.setitem(sys.modules, "mem0", types.SimpleNamespace(Memory=memory))
+    qdrant_config = types.SimpleNamespace(model_fields={"path": types.SimpleNamespace(default=None)})
+    monkeypatch.setitem(
+        sys.modules, "mem0.configs.vector_stores.qdrant", types.SimpleNamespace(QdrantConfig=qdrant_config)
+    )
+    config = {
+        "llm": {"provider": "ollama", "config": {}},
+        "embedder": {"provider": "ollama", "config": {}},
+        "vector_store": {"provider": "qdrant", "config": {}},
+    }
+    backend.OSSBackend(config)
+    passed = memory.from_config.call_args.args[0]
+    assert passed["custom_instructions"] == backend._DEFAULT_CUSTOM_INSTRUCTIONS
+    assert "deleting" in passed["custom_instructions"]
+    assert "custom_instructions" not in config
+
+
+def test_oss_backend_appends_user_custom_instructions_without_mutating_input(plugin, monkeypatch):
+    backend = importlib.import_module(f"{plugin.__name__}._backend")
+    memory = Mock()
+    monkeypatch.setitem(sys.modules, "mem0", types.SimpleNamespace(Memory=memory))
+    qdrant_config = types.SimpleNamespace(model_fields={"path": types.SimpleNamespace(default=None)})
+    monkeypatch.setitem(
+        sys.modules, "mem0.configs.vector_stores.qdrant", types.SimpleNamespace(QdrantConfig=qdrant_config)
+    )
+    config = {
+        "llm": {"provider": "ollama", "config": {}},
+        "embedder": {"provider": "ollama", "config": {}},
+        "vector_store": {"provider": "qdrant", "config": {}},
+        "custom_instructions": "Prefer concise third-person facts.",
+    }
+    backend.OSSBackend(config)
+    passed = memory.from_config.call_args.args[0]
+    assert passed["custom_instructions"] == (
+        f"{backend._DEFAULT_CUSTOM_INSTRUCTIONS}\n\nPrefer concise third-person facts."
+    )
+    assert config["custom_instructions"] == "Prefer concise third-person facts."
+
+
+def test_oss_backend_empty_custom_instructions_disables_default(plugin, monkeypatch):
+    backend = importlib.import_module(f"{plugin.__name__}._backend")
+    memory = Mock()
+    monkeypatch.setitem(sys.modules, "mem0", types.SimpleNamespace(Memory=memory))
+    qdrant_config = types.SimpleNamespace(model_fields={"path": types.SimpleNamespace(default=None)})
+    monkeypatch.setitem(
+        sys.modules, "mem0.configs.vector_stores.qdrant", types.SimpleNamespace(QdrantConfig=qdrant_config)
+    )
+    config = {
+        "llm": {"provider": "ollama", "config": {}},
+        "embedder": {"provider": "ollama", "config": {}},
+        "vector_store": {"provider": "qdrant", "config": {}},
+        "custom_instructions": "",
+    }
+    backend.OSSBackend(config)
+    passed = memory.from_config.call_args.args[0]
+    assert "custom_instructions" not in passed
+
+
+def test_oss_backend_rejects_non_string_custom_instructions(plugin):
+    backend = importlib.import_module(f"{plugin.__name__}._backend")
+    config = {
+        "llm": {"provider": "ollama", "config": {}},
+        "embedder": {"provider": "ollama", "config": {}},
+        "vector_store": {"provider": "qdrant", "config": {}},
+        "custom_instructions": ["not", "a", "string"],
+    }
+    with pytest.raises(ValueError, match="custom_instructions must be a string"):
+        backend.OSSBackend(config)
