@@ -127,8 +127,9 @@ export function readPluginAuth(): PluginAuthConfig {
   const full = readFullConfig() as any;
   const cfg = full?.plugins?.entries?.[PLUGIN_ID]?.config;
   if (!cfg || typeof cfg !== "object") return {};
+  const rawApiKey = cfg.apiKey ?? cfg.api_key;
   return {
-    apiKey: (cfg.apiKey ?? cfg.api_key) as string | undefined,
+    apiKey: typeof rawApiKey === "string" ? rawApiKey : undefined,
     baseUrl: (cfg.baseUrl ?? cfg.base_url) as string | undefined,
     userId: (cfg.userId ?? cfg.user_id) as string | undefined,
     userEmail: (cfg.userEmail ?? cfg.user_email) as string | undefined,

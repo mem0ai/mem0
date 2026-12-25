@@ -277,3 +277,39 @@ describe("keyFingerprint survives a write and read", () => {
     expect(cfg.userEmail).toBe("person@example.com");
   });
 });
+
+// ---------------------------------------------------------------------------
+// SecretRef apiKey handling
+// ---------------------------------------------------------------------------
+
+describe("SecretRef apiKey handling", () => {
+  it("readPluginAuth omits non-string SecretRef apiKey objects", () => {
+    setConfigFile({
+      plugins: {
+        entries: {
+          "openclaw-mem0": {
+            config: {
+              apiKey: { source: "env", provider: "default", id: "MEM0_API_KEY" },
+            },
+          },
+        },
+      },
+    });
+
+    expect(readPluginAuth().apiKey).toBeUndefined();
+  });
+
+  it("openclaw.plugin.json declares SecretRef configContracts and allows object apiKey", async () => {
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const path = await import("node:path");
+    const manifestPath = path.resolve(import.meta.dirname, "../openclaw.plugin.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+
+    expect(manifest.configSchema.properties.apiKey.type).toEqual(["string", "object"]);
+    expect(manifest.configContracts?.secretInputs?.paths).toContainEqual({
+      path: "apiKey",
+      expected: "string",
+      ownerKind: "capability",
+    });
+  });
+});
