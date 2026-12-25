@@ -1,6 +1,10 @@
 import json
+import threading
+import time
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pymysql
 import pytest
 from pydantic import ValidationError
 
@@ -367,3 +371,278 @@ class TestAzureMySQLFilterKeySanitization:
         azure_mysql_instance.list(filters=self._FILTERS)
         blob = self._executed_blob(azure_mysql_instance)
         assert "$.user_id" in blob and "OR '1'='1" not in blob
+
+
+class _FakeCursor:
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, params=None):
+        if not self._conn.open:
+            raise pymysql.OperationalError(2006, "MySQL server has gone away")
+
+    def fetchall(self):
+        return [{"Tables_in_testdb": "test_collection"}]
+
+    def close(self):
+        pass
+
+
+class _FakeConnection:
+    def __init__(self, password):
+        self.password = password
+        self.open = True
+
+    def cursor(self):
+        return _FakeCursor(self)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def ping(self, reconnect=False):
+        if not self.open:
+            raise pymysql.OperationalError(2006, "MySQL server has gone away")
+
+    def close(self):
+        self.open = False
+
+
+class TestAzureMySQLEntraTokenRefresh:
+    """Verify PooledDB receives fresh Entra ID tokens on new and replacement connections."""
+
+    @staticmethod
+    def _make_store(mock_cred_cls, mock_connect, start_time, ttl=3600, minconn=1, maxconn=2):
+        with (
+            patch("mem0.vector_stores.azure_mysql.DefaultAzureCredential", mock_cred_cls, create=True),
+            patch("mem0.vector_stores.azure_mysql.AZURE_IDENTITY_AVAILABLE", True),
+            patch.object(pymysql, "connect", side_effect=mock_connect),
+            patch("mem0.vector_stores.azure_mysql.time.time", return_value=start_time),
+        ):
+            return AzureMySQL(
+                host="test-server.mysql.database.azure.com",
+                port=3306,
+                user="entra_user",
+                password=None,
+                database="testdb",
+                collection_name="test_collection",
+                embedding_model_dims=3,
+                use_azure_credential=True,
+                minconn=minconn,
+                maxconn=maxconn,
+                ssl_disabled=True,
+            )
+
+    def test_refreshes_token_on_fresh_pool_connection_after_expiry(self):
+        start = 1_700_000_000
+        clock = {"now": start}
+        server_token = {"value": "tok-1"}
+        connect_passwords = []
+
+        cred = Mock()
+
+        def get_token(scope):
+            assert scope == "https://ossrdbms-aad.database.windows.net/.default"
+            if clock["now"] < start + 3300:
+                return SimpleNamespace(token="tok-1", expires_on=start + 3600)
+            return SimpleNamespace(token="tok-2", expires_on=start + 7200)
+
+        cred.get_token.side_effect = get_token
+
+        def fake_connect(**kwargs):
+            pwd = kwargs["password"]
+            connect_passwords.append(pwd)
+            if pwd != server_token["value"]:
+                raise pymysql.OperationalError(1045, f"Access denied (expired token {pwd!r})")
+            return _FakeConnection(pwd)
+
+        store = self._make_store(lambda: cred, fake_connect, start_time=start, minconn=1, maxconn=3)
+        assert connect_passwords == ["tok-1"]
+        assert cred.get_token.call_count == 1
+
+        with (
+            patch.object(pymysql, "connect", side_effect=fake_connect),
+            patch("mem0.vector_stores.azure_mysql.time.time", side_effect=lambda: clock["now"]),
+        ):
+            # Still well before expiry buffer -> reuse cached token without calling get_token again.
+            with store.connection_pool.connection():
+                clock["now"] = start + 100
+                with store.connection_pool.connection():
+                    pass
+            assert cred.get_token.call_count == 1
+            assert connect_passwords == ["tok-1", "tok-1"]
+
+            # Enter 5-minute refresh buffer and rotate server-accepted token; a 3rd connection
+            # exceeds the 2 idle connections already in the pool, forcing a fresh connect.
+            clock["now"] = start + 3301
+            server_token["value"] = "tok-2"
+            with store.connection_pool.connection():
+                with store.connection_pool.connection():
+                    with store.connection_pool.connection():
+                        pass
+
+        assert cred.get_token.call_count == 2
+        assert connect_passwords == ["tok-1", "tok-1", "tok-2"]
+
+    def test_refreshes_token_on_dropped_connection_reconnect(self):
+        start = 1_700_000_000
+        clock = {"now": start}
+        server_token = {"value": "tok-1"}
+        created_conns = []
+        connect_passwords = []
+
+        cred = Mock()
+
+        def get_token(scope):
+            if clock["now"] < start + 3300:
+                return SimpleNamespace(token="tok-1", expires_on=start + 3600)
+            return SimpleNamespace(token="tok-2", expires_on=start + 7200)
+
+        cred.get_token.side_effect = get_token
+
+        def fake_connect(**kwargs):
+            pwd = kwargs["password"]
+            connect_passwords.append(pwd)
+            if pwd != server_token["value"]:
+                raise pymysql.OperationalError(1045, f"Access denied (expired token {pwd!r})")
+            conn = _FakeConnection(pwd)
+            created_conns.append(conn)
+            return conn
+
+        store = self._make_store(lambda: cred, fake_connect, start_time=start)
+        assert connect_passwords == ["tok-1"]
+
+        # Token rotates and the existing idle connection is dropped.
+        clock["now"] = start + 3601
+        server_token["value"] = "tok-2"
+        for conn in created_conns:
+            conn.close()
+
+        with (
+            patch.object(pymysql, "connect", side_effect=fake_connect),
+            patch("mem0.vector_stores.azure_mysql.time.time", side_effect=lambda: clock["now"]),
+        ):
+            cols = store.list_cols()
+
+        assert cols == ["test_collection"]
+        assert cred.get_token.call_count == 2
+        assert connect_passwords == ["tok-1", "tok-2"]
+
+    def test_short_ttl_token_uses_half_ttl_buffer(self):
+        start = 1_700_000_000
+        clock = {"now": start}
+        cred = Mock()
+
+        def get_token(scope):
+            if clock["now"] < start + 30:
+                return SimpleNamespace(token="tok-1", expires_on=start + 60)
+            return SimpleNamespace(token="tok-2", expires_on=start + 120)
+
+        cred.get_token.side_effect = get_token
+        store = self._make_store(lambda: cred, lambda **kwargs: _FakeConnection(kwargs["password"]), start_time=start)
+
+        with patch("mem0.vector_stores.azure_mysql.time.time", side_effect=lambda: clock["now"]):
+            clock["now"] = start + 15
+            assert store._get_azure_token() == "tok-1"
+            assert cred.get_token.call_count == 1
+
+            clock["now"] = start + 30
+            assert store._get_azure_token() == "tok-2"
+            assert cred.get_token.call_count == 2
+
+    def test_concurrent_refresh_fetches_once(self):
+        start = 1_700_000_000
+        clock = {"now": start}
+        cred = Mock()
+
+        def get_token(scope):
+            if clock["now"] < start + 3300:
+                return SimpleNamespace(token="tok-1", expires_on=start + 3600)
+            time.sleep(0.05)
+            return SimpleNamespace(token="tok-2", expires_on=start + 7200)
+
+        cred.get_token.side_effect = get_token
+        store = self._make_store(lambda: cred, lambda **kwargs: _FakeConnection(kwargs["password"]), start_time=start)
+
+        clock["now"] = start + 3601
+        results = []
+        barrier = threading.Barrier(4)
+
+        def worker():
+            barrier.wait()
+            results.append(store._get_azure_token())
+
+        with patch("mem0.vector_stores.azure_mysql.time.time", side_effect=lambda: clock["now"]):
+            threads = [threading.Thread(target=worker) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        assert results == ["tok-2"] * 4
+        assert cred.get_token.call_count == 2
+
+    def test_password_auth_keeps_pymysql_creator_and_static_password(self):
+        mock_pool = Mock()
+        mock_conn = Mock()
+        mock_cursor = Mock()
+        mock_cursor.fetchall.return_value = []
+        mock_conn.cursor.return_value = mock_cursor
+        mock_pool.connection.return_value = mock_conn
+
+        with patch("mem0.vector_stores.azure_mysql.PooledDB", return_value=mock_pool) as mock_pooled_db:
+            AzureMySQL(
+                host="test-server.mysql.database.azure.com",
+                port=3306,
+                user="testuser",
+                password="secret",
+                database="testdb",
+                collection_name="test_collection",
+                embedding_model_dims=3,
+                use_azure_credential=False,
+                ssl_disabled=True,
+            )
+
+        kwargs = mock_pooled_db.call_args.kwargs
+        assert kwargs["creator"] is pymysql
+        assert kwargs["password"] == "secret"
+
+    def test_azure_creator_exposes_dbapi_and_omits_static_password(self):
+        mock_pool = Mock()
+        mock_conn = Mock()
+        mock_cursor = Mock()
+        mock_cursor.fetchall.return_value = []
+        mock_conn.cursor.return_value = mock_cursor
+        mock_pool.connection.return_value = mock_conn
+
+        cred = Mock()
+        cred.get_token.return_value = SimpleNamespace(token="tok-1", expires_on=int(time.time()) + 3600)
+
+        with (
+            patch("mem0.vector_stores.azure_mysql.DefaultAzureCredential", return_value=cred, create=True),
+            patch("mem0.vector_stores.azure_mysql.AZURE_IDENTITY_AVAILABLE", True),
+            patch("mem0.vector_stores.azure_mysql.PooledDB", return_value=mock_pool) as mock_pooled_db,
+        ):
+            AzureMySQL(
+                host="test-server.mysql.database.azure.com",
+                port=3306,
+                user="entra_user",
+                password=None,
+                database="testdb",
+                collection_name="test_collection",
+                embedding_model_dims=3,
+                use_azure_credential=True,
+                ssl_disabled=True,
+            )
+
+        kwargs = mock_pooled_db.call_args.kwargs
+        assert callable(kwargs["creator"])
+        assert kwargs["creator"].dbapi is pymysql
+        assert kwargs["failures"] == (
+            pymysql.OperationalError,
+            pymysql.InterfaceError,
+            pymysql.InternalError,
+        )
+        assert "password" not in kwargs
