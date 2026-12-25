@@ -49,3 +49,28 @@ def test_get_update_memory_messages_non_empty_memory():
     assert str(memory_data) in result
     # And that the non-empty memory message is present
     assert "current content of my memory" in result
+
+
+def test_additive_extraction_prompt_uses_local_date(monkeypatch):
+    from datetime import datetime, timezone
+
+    class FakeDateTime:
+        @classmethod
+        def now(cls, tz=None):
+            if tz is timezone.utc:
+                return datetime(2026, 12, 21, 19, 0, 0, tzinfo=timezone.utc)
+            return datetime(2026, 12, 22, 1, 0, 0)
+
+    monkeypatch.setattr(prompts, "datetime", FakeDateTime)
+
+    prompt = prompts.generate_additive_extraction_prompt(new_messages=[])
+    assert "## Current Date\n2026-12-22" in prompt
+    assert "## Observation Date\n2026-12-22" in prompt
+
+    explicit = prompts.generate_additive_extraction_prompt(
+        new_messages=[],
+        current_date="2026-01-15",
+        timestamp="2026-01-10",
+    )
+    assert "## Current Date\n2026-01-15" in explicit
+    assert "## Observation Date\n2026-01-10" in explicit
