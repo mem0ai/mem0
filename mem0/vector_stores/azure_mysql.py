@@ -1,6 +1,8 @@
 import json
 import logging
 import re
+import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
 
@@ -40,6 +42,9 @@ def _validate_identifier(name: str, label: str = "identifier") -> str:
 # Filter keys are interpolated into `JSON_EXTRACT(payload, '$.<key>')` strings,
 # so we whitelist identifier-safe keys and skip anything else (logged as a warning).
 _VALID_FILTER_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+_AZURE_MYSQL_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+_TOKEN_REFRESH_BUFFER_SECONDS = 300
 
 
 class OutputData(BaseModel):
@@ -94,6 +99,10 @@ class AzureMySQL(VectorStoreBase):
         self.ssl_ca = ssl_ca
         self.ssl_disabled = ssl_disabled
         self.connection_pool = connection_pool
+        self._azure_credential = None
+        self._token_expires_on = 0.0
+        self._token_refresh_at = 0.0
+        self._token_lock = threading.Lock()
 
         # Handle Azure authentication
         if use_azure_credential:
@@ -116,15 +125,26 @@ class AzureMySQL(VectorStoreBase):
     def _setup_azure_auth(self):
         """Setup Azure authentication using DefaultAzureCredential."""
         try:
-            credential = DefaultAzureCredential()
-            # Get access token for Azure Database for MySQL
-            token = credential.get_token("https://ossrdbms-aad.database.windows.net/.default")
-            # Use token as password
-            self.password = token.token
+            self._azure_credential = DefaultAzureCredential()
+            self._get_azure_token(force_refresh=True)
             logger.info("Successfully authenticated using Azure DefaultAzureCredential")
         except Exception as e:
             logger.error(f"Failed to authenticate with Azure: {e}")
             raise
+
+    def _get_azure_token(self, force_refresh: bool = False) -> str:
+        """Return a valid Entra ID access token, refreshing it before expiry."""
+        with self._token_lock:
+            now = time.time()
+            if not force_refresh and self.password and now < self._token_refresh_at:
+                return self.password
+            token = self._azure_credential.get_token(_AZURE_MYSQL_SCOPE)
+            self.password = token.token
+            self._token_expires_on = float(token.expires_on)
+            ttl = max(0.0, self._token_expires_on - now)
+            buffer = min(_TOKEN_REFRESH_BUFFER_SECONDS, ttl / 2)
+            self._token_refresh_at = self._token_expires_on - buffer
+            return self.password
 
     def _setup_connection_pool(self, minconn: int, maxconn: int):
         """Setup MySQL connection pool."""
@@ -146,13 +166,31 @@ class AzureMySQL(VectorStoreBase):
                 ssl_config["ssl_ca"] = self.ssl_ca
             connect_kwargs["ssl"] = ssl_config
 
+        failures = None
+        if self.use_azure_credential:
+            connect_kwargs.pop("password", None)
+
+            def _creator(**kwargs):
+                return pymysql.connect(password=self._get_azure_token(), **kwargs)
+
+            _creator.dbapi = pymysql
+            creator = _creator
+            failures = (
+                pymysql.OperationalError,
+                pymysql.InterfaceError,
+                pymysql.InternalError,
+            )
+        else:
+            creator = pymysql
+
         try:
             self.connection_pool = PooledDB(
-                creator=pymysql,
+                creator=creator,
                 mincached=minconn,
                 maxcached=maxconn,
                 maxconnections=maxconn,
                 blocking=True,
+                failures=failures,
                 **connect_kwargs
             )
             logger.info("Successfully created MySQL connection pool")
