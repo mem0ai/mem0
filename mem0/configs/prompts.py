@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 MEMORY_ANSWER_PROMPT = """
 You are an expert at answering questions based on the provided memories. Your task is to provide accurate and concise answers to the questions by leveraging the information given in the memories.
@@ -1007,7 +1007,7 @@ def _format_new_messages(new_messages):
 def _resolve_dates(current_date=None, observation_date=None):
     """Resolve current and observation dates, defaulting to today."""
     if current_date is None:
-        current_date = datetime.now(timezone.utc).date().isoformat()
+        current_date = datetime.now().date().isoformat()
     if observation_date is None:
         observation_date = current_date
     return current_date, observation_date
