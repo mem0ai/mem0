@@ -16,6 +16,7 @@ class SQLiteManager:
         self._migrate_history_table()
         self._create_history_table()
         self._create_messages_table()
+        self._create_memory_messages_table()
 
     def _migrate_history_table(self) -> None:
         """
@@ -147,6 +148,103 @@ class SQLiteManager:
                 logger.error(f"Failed to create messages table: {e}")
                 raise
 
+    def _create_memory_messages_table(self) -> None:
+        with self._lock:
+            try:
+                self.connection.execute("BEGIN")
+                self.connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS memory_messages (
+                        memory_id  TEXT NOT NULL,
+                        message_id TEXT NOT NULL,
+                        PRIMARY KEY (memory_id, message_id)
+                    )
+                """
+                )
+                self.connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_memory_messages_message_id ON memory_messages (message_id)"
+                )
+                self.connection.execute("COMMIT")
+            except Exception as e:
+                self.connection.execute("ROLLBACK")
+                logger.error(f"Failed to create memory_messages table: {e}")
+                raise
+
+    def link_memory_messages(self, memory_ids: List[str], message_ids: List[str]) -> None:
+        """Link memories to the message rows their extraction consumed.
+
+        Rows already linked to another memory keep their original owner: a
+        later ``add()`` that merely re-reads old history does not inherit
+        responsibility for it, so deleting the earlier memory can still
+        clean those rows up (issue #8455).
+        """
+        if not memory_ids or not message_ids:
+            return
+        with self._lock:
+            try:
+                self.connection.execute("BEGIN")
+                cur = self.connection.cursor()
+
+                placeholders = ",".join("?" * len(message_ids))
+                cur.execute(
+                    f"SELECT DISTINCT message_id FROM memory_messages WHERE message_id IN ({placeholders})",
+                    tuple(message_ids),
+                )
+                already_linked = {row[0] for row in cur.fetchall()}
+
+                candidates = [mid for mid in message_ids if mid not in already_linked]
+                if candidates:
+                    cand_placeholders = ",".join("?" * len(candidates))
+                    cur.execute(
+                        f"SELECT id FROM messages WHERE id IN ({cand_placeholders})",
+                        tuple(candidates),
+                    )
+                    existing = {row[0] for row in cur.fetchall()}
+                    links = [(memory_id, mid) for memory_id in memory_ids for mid in existing]
+                    cur.executemany(
+                        "INSERT OR IGNORE INTO memory_messages (memory_id, message_id) VALUES (?, ?)",
+                        links,
+                    )
+                self.connection.execute("COMMIT")
+            except Exception as e:
+                self.connection.execute("ROLLBACK")
+                logger.error(f"Failed to link memories to source messages: {e}")
+                raise
+
+    def delete_messages_for_memory(self, memory_id: str) -> int:
+        """Remove message rows owned solely by this memory, then its links.
+
+        A row shared with another (still alive) memory is kept so the
+        surviving memory does not lose its source context. Returns the number
+        of message rows removed.
+        """
+        with self._lock:
+            try:
+                self.connection.execute("BEGIN")
+                cur = self.connection.cursor()
+                cur.execute(
+                    """
+                    DELETE FROM messages WHERE id IN (
+                        SELECT mm.message_id FROM memory_messages mm
+                        WHERE mm.memory_id = ?
+                          AND NOT EXISTS (
+                              SELECT 1 FROM memory_messages other
+                              WHERE other.message_id = mm.message_id
+                                AND other.memory_id != ?
+                          )
+                    )
+                """,
+                    (memory_id, memory_id),
+                )
+                deleted = cur.rowcount
+                cur.execute("DELETE FROM memory_messages WHERE memory_id = ?", (memory_id,))
+                self.connection.execute("COMMIT")
+                return deleted
+            except Exception as e:
+                self.connection.execute("ROLLBACK")
+                logger.error(f"Failed to remove source messages for memory {memory_id}: {e}")
+                raise
+
     def add_history(
         self,
         memory_id: str,
@@ -254,21 +352,25 @@ class SQLiteManager:
             for r in rows
         ]
 
-    def save_messages(self, messages: List[Dict[str, Any]], session_scope: str) -> None:
+    def save_messages(self, messages: List[Dict[str, Any]], session_scope: str) -> List[str]:
+        """Persist conversation messages and return the ids of the created rows."""
         if not messages:
-            return
+            return []
+        created_ids: List[str] = []
         with self._lock:
             try:
                 self.connection.execute("BEGIN")
                 now = datetime.now(timezone.utc).isoformat()
                 for message in messages:
+                    message_id = str(uuid.uuid4())
+                    created_ids.append(message_id)
                     self.connection.execute(
                         """
                         INSERT INTO messages (id, session_scope, role, content, name, created_at)
                         VALUES (?, ?, ?, ?, ?, ?)
                     """,
                         (
-                            str(uuid.uuid4()),
+                            message_id,
                             session_scope,
                             message.get("role"),
                             message.get("content"),
@@ -289,20 +391,24 @@ class SQLiteManager:
                 """,
                     (session_scope, session_scope),
                 )
+                # Eviction can strand memory_messages rows that point at
+                # deleted messages; prune them so the link table stays tidy.
+                self.connection.execute("DELETE FROM memory_messages WHERE message_id NOT IN (SELECT id FROM messages)")
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")
                 logger.error(f"Failed to save messages: {e}")
                 raise
+        return created_ids
 
-    def get_last_messages(self, session_scope: str, limit: int = 10) -> List[Dict[str, Any]]:
+    def get_last_messages(self, session_scope: str, limit: int = 10, include_ids: bool = False) -> List[Dict[str, Any]]:
         with self._lock:
             # Subquery picks the latest N rows (DESC + LIMIT), outer query
             # re-sorts them chronologically (ASC) for the caller.
             cur = self.connection.execute(
                 """
-                SELECT role, content, name, created_at FROM (
-                    SELECT role, content, name, created_at
+                SELECT id, role, content, name, created_at FROM (
+                    SELECT id, role, content, name, created_at
                     FROM messages
                     WHERE session_scope = ?
                     ORDER BY created_at DESC
@@ -313,18 +419,29 @@ class SQLiteManager:
             )
             rows = cur.fetchall()
 
+        if include_ids:
+            return [
+                {
+                    "id": r[0],
+                    "role": r[1],
+                    "content": r[2],
+                    "name": r[3],
+                    "created_at": r[4],
+                }
+                for r in rows
+            ]
         return [
             {
-                "role": r[0],
-                "content": r[1],
-                "name": r[2],
-                "created_at": r[3],
+                "role": r[1],
+                "content": r[2],
+                "name": r[3],
+                "created_at": r[4],
             }
             for r in rows
         ]
 
     def reset(self) -> None:
-        """Drop both tables. Caller is expected to replace this instance."""
+        """Drop all tables. Caller is expected to replace this instance."""
         if not self.connection:
             raise RuntimeError("Cannot reset a closed SQLiteManager")
         with self._lock:
@@ -332,6 +449,7 @@ class SQLiteManager:
                 self.connection.execute("BEGIN")
                 self.connection.execute("DROP TABLE IF EXISTS history")
                 self.connection.execute("DROP TABLE IF EXISTS messages")
+                self.connection.execute("DROP TABLE IF EXISTS memory_messages")
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")
