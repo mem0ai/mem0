@@ -203,6 +203,36 @@ await memory.delete_all(user_id="alice")
   `delete_all` requires at least one of `user_id`, `agent_id`, or `run_id`. Provide all three to narrow deletion to a single session.
 </Note>
 
+### Check expired memories
+
+In the Python SDK, a memory stays visible through its `expiration_date` (YYYY-MM-DD). Once the UTC date passes that day, `search` and `get_all` hide it by default. Pass `show_expired=True` to either method to include expired memories that match your query and filters.
+
+Expiration does not delete the record. If you saved its ID, `get` can still retrieve it. Try this with a past date in a fresh user scope:
+
+```python
+from uuid import uuid4
+
+scope = {"user_id": f"expiry-demo-{uuid4()}"}
+added = await memory.add(
+    messages="My train leaves at noon.",
+    user_id=scope["user_id"],
+    infer=False,
+    expiration_date="2000-01-01",
+)
+memory_id = added["results"][0]["id"]
+
+try:
+    visible = await memory.get_all(filters=scope)
+    history = await memory.get_all(filters=scope, show_expired=True)
+    saved = await memory.get(memory_id=memory_id)
+
+    assert visible["results"] == []
+    assert history["results"][0]["id"] == memory_id
+    assert saved["expiration_date"] == "2000-01-01"
+finally:
+    await memory.delete(memory_id=memory_id)
+```
+
 ### Scoped organization
 
 ```python
