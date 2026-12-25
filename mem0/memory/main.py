@@ -919,7 +919,7 @@ class Memory(MemoryBase):
 
         # Phase 0: Context gathering
         session_scope = _build_session_scope(filters)
-        last_messages = self.db.get_last_messages(session_scope, limit=10)
+        last_messages = self.db.get_last_messages(session_scope, limit=10, include_ids=True)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -1204,7 +1204,22 @@ class Memory(MemoryBase):
             logger.warning(f"Batch entity linking failed: {e}")
 
         # Phase 8: Save messages + return
-        self.db.save_messages(messages, session_scope)
+        new_message_ids = self.db.save_messages(messages, session_scope)
+        if not isinstance(new_message_ids, list):
+            new_message_ids = []
+
+        # Link each persisted memory to the message rows that fed its extraction
+        # so a later delete() can drop the rows instead of re-sending the raw
+        # text to the LLM (#8455).
+        history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+        if persisted_records and (history_message_ids or new_message_ids):
+            try:
+                self.db.link_memory_messages(
+                    [r[0] for r in persisted_records],
+                    history_message_ids + new_message_ids,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to link memory to its source messages: {e}")
 
         returned_memories = [
             {"id": r[0], "memory": r[1], "event": "ADD"}
@@ -2141,6 +2156,13 @@ class Memory(MemoryBase):
         # that linked to it. Non-fatal — the helper swallows errors.
         self._remove_memory_from_entity_store(memory_id, session_filters)
 
+        # Source-message cleanup: drop message rows owned solely by this memory
+        # so the next add() cannot re-send the deleted content to the LLM (#8455).
+        try:
+            self.db.delete_messages_for_memory(memory_id)
+        except Exception as e:
+            logger.warning(f"Failed to remove source messages for memory {memory_id}: {e}")
+
         return memory_id
 
     def reset(self):
@@ -2603,7 +2625,7 @@ class AsyncMemory(MemoryBase):
 
         # Phase 0: Context gathering
         session_scope = _build_session_scope(effective_filters)
-        last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10)
+        last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10, include_ids=True)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -2887,7 +2909,23 @@ class AsyncMemory(MemoryBase):
             logger.warning(f"Batch entity linking failed (async): {e}")
 
         # Phase 8: Save messages + return
-        await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+        new_message_ids = await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+        if not isinstance(new_message_ids, list):
+            new_message_ids = []
+
+        # Link each persisted memory to the message rows that fed its extraction
+        # so a later delete() can drop the rows instead of re-sending the raw
+        # text to the LLM (#8455).
+        history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+        if persisted_records and (history_message_ids or new_message_ids):
+            try:
+                await asyncio.to_thread(
+                    self.db.link_memory_messages,
+                    [r[0] for r in persisted_records],
+                    history_message_ids + new_message_ids,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to link memory to its source messages (async): {e}")
 
         returned_memories = [
             {"id": r[0], "memory": r[1], "event": "ADD"}
@@ -3863,6 +3901,13 @@ class AsyncMemory(MemoryBase):
 
         if not skip_entity_cleanup:
             await self._remove_memory_from_entity_store(memory_id, session_filters)
+
+        # Source-message cleanup: drop message rows owned solely by this memory
+        # so the next add() cannot re-send the deleted content to the LLM (#8455).
+        try:
+            await asyncio.to_thread(self.db.delete_messages_for_memory, memory_id)
+        except Exception as e:
+            logger.warning(f"Failed to remove source messages for memory {memory_id} (async): {e}")
 
         return memory_id
 
