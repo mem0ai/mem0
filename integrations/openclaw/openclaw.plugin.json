@@ -17,6 +17,17 @@
       "memory_update", "memory_delete", "memory_event_list", "memory_event_status"
     ]
   },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "apiKey",
+          "expected": "string",
+          "ownerKind": "capability"
+        }
+      ]
+    }
+  },
   "setup": {
     "providers": [
       {
@@ -161,7 +172,7 @@
         "description": "Required. 'platform' requires MEM0_API_KEY. 'open-source' requires OPENAI_API_KEY (default) or no keys with Ollama."
       },
       "apiKey": {
-        "type": "string",
+        "type": ["string", "object"],
         "sensitive": true,
         "description": "Platform API key. Prefer SecretRef or ${MEM0_API_KEY} env var over plaintext."
       },
