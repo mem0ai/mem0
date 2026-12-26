@@ -1,3 +1,4 @@
+import gc
 import os
 import tempfile
 import unittest
@@ -80,6 +81,9 @@ class TestQdrant(unittest.TestCase):
                 self.assertIn("bm25", sparse or {})
             finally:
                 store.client.close()
+                if os.name == "nt":
+                    # reset() detached the old collection. Release its SQLite handle before Windows removes tmp.
+                    gc.collect()
 
     def test_create_col(self):
         self.client_mock.get_collections.return_value = MagicMock(collections=[])
