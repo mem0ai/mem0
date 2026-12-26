@@ -3904,7 +3904,10 @@ def test_resolve_repo_keeps_the_directory_when_cwd_is_reached_through_a_symlink(
     (real_root / "services" / "billing").mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(real_root)], check=True)
     link = tmp_path / "link"
-    link.symlink_to(real_root)
+    try:
+        link.symlink_to(real_root, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlink creation unavailable: {exc}")
     memory_core._resolve_repo_cached.cache_clear()
 
     repo = memory_core.resolve_repo(str(link / "services" / "billing"))
