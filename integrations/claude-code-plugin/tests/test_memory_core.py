@@ -3943,6 +3943,28 @@ def test_a_wildcard_project_id_falls_through_to_the_git_remote(monkeypatch, tmp_
     assert resolved == "mem0ai-mem0"
 
 
+def test_legacy_project_map_reads_utf8_under_non_utf8_locale(monkeypatch, tmp_path):
+    project_dir = tmp_path / "caf\u00e9-\U0001f680"
+    project_map = tmp_path / ".mem0" / "project_map.json"
+    project_map.parent.mkdir(parents=True)
+    project_map.write_text(json.dumps({str(project_dir): "legacy-proj"}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(memory_core.Path, "home", classmethod(lambda cls: tmp_path))
+    assert memory_core._legacy_project_map(str(project_dir), "", "") == "legacy-proj"
+
+
+def test_git_decodes_utf8_output(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="caf\u00e9\n", stderr="")
+
+    monkeypatch.setattr(memory_core.subprocess, "run", fake_run)
+    assert memory_core._git("/repo", "branch", "--show-current") == "caf\u00e9"
+    assert captured["encoding"] == "utf-8"
+    assert captured["errors"] == "replace"
+
+
 def test_forget_refuses_an_unscoped_delete(monkeypatch, isolated_env):
     monkeypatch.setenv("MEM0_API_KEY", "test-key")
     monkeypatch.setenv("MEM0_CODE_USER_ID", "*")
