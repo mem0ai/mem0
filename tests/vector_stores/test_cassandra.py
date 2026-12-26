@@ -1,6 +1,7 @@
 import json
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
 
 from mem0.vector_stores.cassandra import CassandraDB, OutputData
@@ -132,10 +133,24 @@ def test_search_normalizes_each_query_and_preserves_ties(cassandra_instance):
         assert [result.payload for result in results] == [{"group": "keep"}] * 3
 
 
+def test_search_computes_query_norm_once_per_search(cassandra_instance):
+    rows = [Mock(id="a", vector=[1.0, 0.0], payload=None), Mock(id="b", vector=[0.0, 1.0], payload=None)]
+    cassandra_instance.session.execute = Mock(side_effect=lambda _: iter(rows))
+
+    for query in ([3.0, 4.0], [5.0, 12.0]):
+        with patch("mem0.vector_stores.cassandra.np.linalg.norm", wraps=np.linalg.norm) as norm:
+            cassandra_instance.search("", query)
+
+        # Neither stored vector equals the query, so row norms do not count.
+        assert sum(np.array_equal(call.args[0], query) for call in norm.call_args_list) == 1
+
+
 def test_search_skips_missing_vectors(cassandra_instance):
     cassandra_instance.session.execute = Mock(return_value=iter([Mock(vector=None), Mock(vector=[])]))
 
-    assert cassandra_instance.search("", [1.0, 0.0]) == []
+    with patch("mem0.vector_stores.cassandra.np.linalg.norm", wraps=np.linalg.norm) as norm:
+        assert cassandra_instance.search("", [1.0, 0.0]) == []
+    norm.assert_not_called()
 
 
 def test_delete(cassandra_instance):
