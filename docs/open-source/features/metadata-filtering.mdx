@@ -96,6 +96,24 @@ results = m.search(
   Verify the response includes only memories in the whitelisted categories and omits any with archived or deleted status.
 </Info>
 
+#### Exclude memories with any blocked tag in Qdrant
+
+For a single string such as `status`, `nin` excludes the listed values. For an array of strings, Qdrant's `nin` matches when **at least one element** is outside the list. For example, `{"tags": {"nin": ["archived", "deleted"]}}` still matches `["work", "archived"]` because `"work"` is allowed.
+
+To exclude the entire memory when **any** tag is blocked, wrap `in` in a top-level `NOT`. Keep the user scope outside the negation:
+
+```python
+results = m.search(
+    "project",
+    filters={
+        "user_id": "alice",
+        "NOT": [{"tags": {"in": ["archived", "deleted"]}}],
+    },
+)
+```
+
+This filter also allows memories where `tags` is missing or empty, since neither contains a blocked tag.
+
 ### String operators
 
 `contains` and `icontains` capture substring matches, making it easy to scan descriptions or tags for keywords without retrieving irrelevant memories.
