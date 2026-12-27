@@ -5386,7 +5386,7 @@ describe("Memory class – backward compat with all providers", () => {
       embedder: { provider: "openai", config: { apiKey: "k" } },
       vectorStore: {
         provider: "memory",
-        config: { collectionName: "test", dimension: 1536 },
+        config: { collectionName: "test", dimension: 1536, dbPath: ":memory:" },
       },
       llm: { provider: "openai", config: { apiKey: "k" } },
       disableHistory: true,
