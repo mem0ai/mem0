@@ -2209,8 +2209,8 @@ class AsyncMemory(MemoryBase):
         self.api_version = self.config.version
         self.custom_instructions = self.config.custom_instructions
         self._entity_store = None
-        # Serialize async read-modify-write operations on linked_memory_ids.
-        self._entity_lock = asyncio.Lock()
+        # Created lazily inside the running event loop (Python 3.9 compatible).
+        self._entity_lock = None
 
         # Initialize reranker if configured
         self.reranker = None
@@ -2267,6 +2267,11 @@ class AsyncMemory(MemoryBase):
             )
         return self._entity_store
 
+    def _entity_mutation_lock(self):
+        if self._entity_lock is None:
+            self._entity_lock = asyncio.Lock()
+        return self._entity_lock
+
     @staticmethod
     def _normalize_entity_text(value: str) -> str:
         return " ".join(value.strip().lower().split())
@@ -2295,7 +2300,7 @@ class AsyncMemory(MemoryBase):
         try:
             entity_embedding = await asyncio.to_thread(self.embedding_model.embed, entity_text, "add")
             search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
-            async with self._entity_lock:
+            async with self._entity_mutation_lock():
                 exact_match = (
                     await asyncio.to_thread(self._existing_entities_by_text, search_filters)
                 ).get(self._normalize_entity_text(entity_text))
@@ -2347,7 +2352,7 @@ class AsyncMemory(MemoryBase):
             return
         search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
         try:
-            async with self._entity_lock:
+            async with self._entity_mutation_lock():
                 listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
                 rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
                 for row in rows or []:
@@ -2364,7 +2369,7 @@ class AsyncMemory(MemoryBase):
             return
         search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
         try:
-            async with self._entity_lock:
+            async with self._entity_mutation_lock():
                 listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
                 rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
                 for row in rows or []:
@@ -2826,7 +2831,7 @@ class AsyncMemory(MemoryBase):
                 if valid:
                     valid_indices, valid_keys = zip(*valid)
                     valid_vectors = [entity_embeddings[i] for i in valid_indices]
-                    async with self._entity_lock:
+                    async with self._entity_mutation_lock():
                         exact_matches = await asyncio.to_thread(self._existing_entities_by_text, search_filters)
 
                         # 7c: Batch search for existing entities
