@@ -170,9 +170,7 @@ def test_search_with_filters_overfetch_not_truncated(faiss_instance, mock_faiss_
     search_indices = np.array([[0, 1, 2, 3]])
     mock_faiss_index.search.return_value = (search_scores, search_indices)
 
-    results = faiss_instance.search(
-        query="test query", vectors=query_vector, top_k=2, filters={"category": "A"}
-    )
+    results = faiss_instance.search(query="test query", vectors=query_vector, top_k=2, filters={"category": "A"})
 
     # Two matching vectors exist, so we must get top_k of them in score order.
     assert len(results) == 2
@@ -815,10 +813,15 @@ class TestFilteredSearchLazyMaterialization:
             zero_k = store.search(query="", vectors=[0.0, 0.0], top_k=0, filters={"user_id": "alice"})
             assert zero_k == []
 
+            neg_k = store.search(query="", vectors=[0.0, 0.0], top_k=-1, filters={"user_id": "alice"})
+            assert neg_k == []
+
     def test_empty_index_with_filters_returns_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             store = self._make_store(temp_dir, "empty_index")
             assert store.search(query="", vectors=[0.0, 0.0], top_k=3, filters={"user_id": "alice"}) == []
+            assert store.search(query="", vectors=[0.0, 0.0], top_k=0, filters={"user_id": "alice"}) == []
+            assert store.search(query="", vectors=[0.0, 0.0], top_k=-1, filters={"user_id": "alice"}) == []
 
     @pytest.mark.parametrize(
         "strategy,vectors,query,expected_ids,expected_scores",

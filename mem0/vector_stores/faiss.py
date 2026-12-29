@@ -427,6 +427,9 @@ class FAISS(VectorStoreBase):
         if self._should_normalize():
             faiss.normalize_L2(query_vectors)
 
+        if filters and top_k <= 0:
+            return []
+
         # Filters are applied post-search, so a fixed multiple of top_k can miss
         # matching vectors ranked below it and silently return fewer than top_k
         # results (or none) even when enough matches exist. The index is
