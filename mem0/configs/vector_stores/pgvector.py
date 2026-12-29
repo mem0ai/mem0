@@ -33,9 +33,9 @@ class PGVectorConfig(BaseModel):
         # Otherwise, validate individual connection parameters
         user, password = values.get("user"), values.get("password")
         host, port = values.get("host"), values.get("port")
-        if not user and not password:
+        if not user or not password:
             raise ValueError("Both 'user' and 'password' must be provided when not using connection_string.")
-        if not host and not port:
+        if not host or not port:
             raise ValueError("Both 'host' and 'port' must be provided when not using connection_string.")
         return values
 
