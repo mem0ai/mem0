@@ -105,6 +105,18 @@ const ENTITY_PARAMS = [
 // actor_id has no camelCase alias.
 const IDENTITY_KEYS = [...ENTITY_PARAMS, "actor_id"];
 
+const PAYLOAD_METADATA_EXCLUDED_KEYS = new Set([
+  "user_id",
+  "agent_id",
+  "run_id",
+  "hash",
+  "data",
+  "createdAt",
+  "updatedAt",
+  "textLemmatized",
+  "attributedTo",
+]);
+
 // Caller metadata must not overwrite or inject an identity scope (#6342 / #6367 / #6371).
 function stripIdentityKeys(
   metadata: Record<string, any> = {},
@@ -204,6 +216,7 @@ export class Memory {
   private _initPromise: Promise<void>;
   private _initError?: Error;
   private _entityStore?: VectorStore;
+  private _closePromise?: Promise<void>;
 
   constructor(config: Partial<MemoryConfig> = {}) {
     // Merge and validate config
@@ -266,7 +279,7 @@ export class Memory {
       }
     }
 
-    this.vectorStore = VectorStoreFactory.create(
+    const store = VectorStoreFactory.create(
       this.config.vectorStore.provider,
       this.config.vectorStore.config,
     );
@@ -275,7 +288,18 @@ export class Memory {
     // (e.g. Qdrant). Explicitly await it here to guarantee the backing
     // store (collections, tables, etc.) is ready before any public method
     // attempts to read or write.
-    await this.vectorStore.initialize();
+    try {
+      await store.initialize();
+    } catch (error) {
+      // Setup can fail after connecting. Release this attempt before a retry.
+      try {
+        await store.close?.();
+      } catch (closeError) {
+        console.error("Store cleanup failed:", closeError);
+      }
+      throw error;
+    }
+    this.vectorStore = store;
 
     await this._initializeTelemetry();
   }
@@ -287,6 +311,7 @@ export class Memory {
    */
   private async _ensureInitialized(): Promise<void> {
     await this._initPromise;
+    if (this._closePromise) throw new Error("Memory is closed");
     if (this._initError) {
       // Clear failed state and retry — the embedder or vector store
       // may have been transiently unavailable at startup.
@@ -756,7 +781,9 @@ export class Memory {
       has_filters: !!config.filters,
       infer: config.infer,
     });
-    const { filters = {}, infer = true } = config;
+    // Copy: scope keys are written into this object below, and the caller's next add() must not inherit them (#6796).
+    const filters: SearchFilters = { ...(config.filters ?? {}) };
+    const { infer = true } = config;
     const metadata = stripIdentityKeys(config.metadata);
 
     // Validate and trim entity IDs
@@ -1000,7 +1027,8 @@ export class Memory {
 
     for (const mem of extractedMemories) {
       const text = mem.text;
-      if (!text || !(text in embedMap)) continue;
+      if (!text || !Object.prototype.hasOwnProperty.call(embedMap, text))
+        continue;
 
       const memHash = createHash("md5").update(text).digest("hex");
       if (existingHashes.has(memHash) || seenHashes.has(memHash)) {
@@ -1297,20 +1325,8 @@ export class Memory {
       metadata: {},
     };
 
-    // Add additional metadata
-    const excludedKeys = new Set([
-      "userId",
-      "agentId",
-      "runId",
-      "hash",
-      "data",
-      "createdAt",
-      "updatedAt",
-      "textLemmatized",
-      "attributedTo",
-    ]);
     for (const [key, value] of Object.entries(memory.payload)) {
-      if (!excludedKeys.has(key)) {
+      if (!PAYLOAD_METADATA_EXCLUDED_KEYS.has(key)) {
         memoryItem.metadata![key] = value;
       }
     }
@@ -1566,18 +1582,6 @@ export class Memory {
     );
 
     // Step 9: Format results
-    const excludedKeys = new Set([
-      "user_id",
-      "agent_id",
-      "run_id",
-      "hash",
-      "data",
-      "createdAt",
-      "updatedAt",
-      "textLemmatized",
-      "attributedTo",
-    ]);
-
     const results = scoredResults
       .filter((scored) => scored.payload?.data)
       .map((scored) => {
@@ -1590,7 +1594,7 @@ export class Memory {
           updatedAt: payload.updatedAt,
           score: scored.score,
           metadata: Object.entries(payload)
-            .filter(([key]) => !excludedKeys.has(key))
+            .filter(([key]) => !PAYLOAD_METADATA_EXCLUDED_KEYS.has(key))
             .reduce((acc, [key, value]) => ({ ...acc, [key]: value }), {}),
           ...(payload.user_id && { user_id: payload.user_id }),
           ...(payload.agent_id && { agent_id: payload.agent_id }),
@@ -1798,6 +1802,29 @@ export class Memory {
     return result;
   }
 
+  /**
+   * Release resources without deleting data. Finish pending operations first.
+   * Closing is terminal and repeated calls share the same cleanup.
+   */
+  close(): Promise<void> {
+    return (this._closePromise ??= this._initPromise.then(async () => {
+      try {
+        await this._closeVectorStores();
+      } finally {
+        this.db.close();
+      }
+    }));
+  }
+
+  private async _closeVectorStores(): Promise<void> {
+    const stores = [this.vectorStore, this._entityStore];
+    const results = await Promise.allSettled(
+      stores.map(async (store) => store?.close?.()),
+    );
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+
   async reset(): Promise<void> {
     await this._ensureInitialized();
     await this._captureEvent("reset");
@@ -1824,8 +1851,13 @@ export class Memory {
       try {
         await this._entityStore.deleteCol();
       } catch {}
-      this._entityStore = undefined;
     }
+
+    // A cleanup failure must not leave reset pointing to a closed store.
+    await this._closeVectorStores().catch((error) => {
+      console.error("Failed to close vector stores during reset:", error);
+    });
+    this._entityStore = undefined;
 
     // Re-initialize factories/clients based on the original config.
     // Dimension is already set in this.config from the initial probe,
@@ -1896,17 +1928,6 @@ export class Memory {
       ? memories
       : memories.filter((mem) => !payloadIsExpired(mem.payload));
 
-    const excludedKeys = new Set([
-      "user_id",
-      "agent_id",
-      "run_id",
-      "hash",
-      "data",
-      "createdAt",
-      "updatedAt",
-      "textLemmatized",
-      "attributedTo",
-    ]);
     const results = visibleMemories.slice(0, topK).map((mem) => ({
       id: mem.id,
       memory: mem.payload.data,
@@ -1914,7 +1935,7 @@ export class Memory {
       createdAt: mem.payload.createdAt,
       updatedAt: mem.payload.updatedAt,
       metadata: Object.entries(mem.payload)
-        .filter(([key]) => !excludedKeys.has(key))
+        .filter(([key]) => !PAYLOAD_METADATA_EXCLUDED_KEYS.has(key))
         .reduce((acc, [key, value]) => ({ ...acc, [key]: value }), {}),
       ...(mem.payload.user_id && { user_id: mem.payload.user_id }),
       ...(mem.payload.agent_id && { agent_id: mem.payload.agent_id }),
@@ -1943,8 +1964,12 @@ export class Memory {
     metadata: Record<string, any>,
   ): Promise<string> {
     const memoryId = uuidv4();
-    const embedding =
-      existingEmbeddings[data] || (await this.embedder.embed(data, "add"));
+    const embedding = Object.prototype.hasOwnProperty.call(
+      existingEmbeddings,
+      data,
+    )
+      ? existingEmbeddings[data]
+      : await this.embedder.embed(data, "add");
 
     const memoryMetadata = {
       ...metadata,
@@ -1987,9 +2012,12 @@ export class Memory {
     }
     const textChanged = newData !== prevValue;
 
-    const embedding =
-      existingEmbeddings[newData] ||
-      (await this.embedder.embed(newData, "update"));
+    const embedding = Object.prototype.hasOwnProperty.call(
+      existingEmbeddings,
+      newData,
+    )
+      ? existingEmbeddings[newData]
+      : await this.embedder.embed(newData, "update");
 
     const sanitizedMetadata = stripIdentityKeys(metadata);
 
@@ -2003,7 +2031,15 @@ export class Memory {
       updatedAt: new Date().toISOString(),
     };
 
-    await this.vectorStore.update(memoryId, embedding, newMetadata);
+    const updated = await this.vectorStore.update(
+      memoryId,
+      embedding,
+      newMetadata,
+    );
+    // The memory was deleted between the get above and this write.
+    if (updated === false) {
+      throw new Error(`Memory with ID ${memoryId} not found`);
+    }
     await this.db.addHistory(
       memoryId,
       prevValue,

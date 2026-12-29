@@ -3,8 +3,10 @@ from typing import Dict, List, Optional
 
 try:
     import litellm
-except ImportError:
-    raise ImportError("The 'litellm' library is required. Please install it using 'pip install litellm'.")
+except ImportError as e:
+    raise ImportError(
+        f"Failed to import the 'litellm' library ({e}). If it is not installed, run 'pip install litellm'."
+    ) from e
 
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.llms.base import LLMBase
@@ -16,7 +18,7 @@ class LiteLLM(LLMBase):
         super().__init__(config)
 
         if not self.config.model:
-            self.config.model = "gpt-5-mini"
+            self.config.model = "gpt-6-luna"
 
     def _parse_response(self, response, tools):
         """

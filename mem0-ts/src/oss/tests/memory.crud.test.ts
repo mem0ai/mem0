@@ -128,6 +128,16 @@ describe("Memory - get()", () => {
     expect(item!.createdAt).toBeDefined();
     expect(new Date(item!.createdAt!).toString()).not.toBe("Invalid Date");
   });
+
+  test("does not duplicate the entity id inside metadata", async () => {
+    const addResult: SearchResult = await memory.add("Metadata leak test", {
+      userId,
+    });
+    const item: any = await memory.get(addResult.results[0].id);
+    expect(item.user_id).toBe(userId);
+    expect(item.metadata).not.toHaveProperty("user_id");
+    expect(item.metadata).not.toHaveProperty("userId");
+  });
 });
 
 // ─── update() ────────────────────────────────────────────
@@ -153,6 +163,30 @@ describe("Memory - update()", () => {
     const id = addResult.results[0].id;
     const result = await memory.update(id, { text: "Updated" });
     expect(result.message).toBe("Memory updated successfully!");
+  });
+
+  test("a delete that lands between get and update is not undone", async () => {
+    const addResult: SearchResult = await memory.add("Race me", {
+      userId,
+      infer: false,
+    });
+    const id = addResult.results[0].id;
+    const store = (memory as any).vectorStore;
+    const realUpdate = store.update.bind(store);
+    const updateSpy = jest
+      .spyOn(store, "update")
+      .mockImplementationOnce(async (...args: any[]) => {
+        await memory.delete(id);
+        return realUpdate(...args);
+      });
+
+    await expect(memory.update(id, { text: "Resurrected" })).rejects.toThrow(
+      `Memory with ID ${id} not found`,
+    );
+    updateSpy.mockRestore();
+    expect(await memory.get(id)).toBeNull();
+    const actions = (await memory.history(id)).map((h) => h.action);
+    expect(actions).toEqual(["DELETE", "ADD"]);
   });
 
   test("persists the updated text", async () => {

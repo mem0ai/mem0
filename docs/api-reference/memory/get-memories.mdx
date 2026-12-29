@@ -10,6 +10,8 @@ Expired memories are hidden by default. Pass `show_expired: true` to include mem
 
 Python uses `show_expired`; TypeScript uses `showExpired`.
 
+Superseded (corrected) memories are returned by default on `get`, labelled as history, so a listing keeps the full record. Pass `latest_only: true` to return only the current truth (active memories, with superseded and merged excluded). This differs from `search`, which hides superseded memories by default — see [Dream › How reads change](/platform/features/dream#how-reads-change-with-dream).
+
 The `filters` object supports complex logical operations (AND, OR, NOT) and comparison operators:
 
 - `in`: Matches any of the values specified
