@@ -128,50 +128,28 @@ def test_search(faiss_instance, mock_faiss_index):
             assert results[1].payload == {"name": "vector2"}
 
 
-def test_search_with_filters(faiss_instance, mock_faiss_index):
-    # Prepare test data
-    query_vector = [0.1, 0.2, 0.3]
-
-    # Setup the docstore and index_to_id mapping
-    faiss_instance.docstore = {"id1": {"name": "vector1", "category": "A"}, "id2": {"name": "vector2", "category": "B"}}
-    faiss_instance.index_to_id = {0: "id1", 1: "id2"}
-
-    # First set up the search return values
-    search_scores = np.array([[0.9, 0.8]])
-    search_indices = np.array([[0, 1]])
-    mock_faiss_index.search.return_value = (search_scores, search_indices)
-
-    # Patch numpy.array for query vector conversion
-    with patch("numpy.array") as mock_np_array:
-        mock_np_array.return_value = np.array(query_vector, dtype=np.float32)
-
-        # Directly mock the _parse_output method to return our expected values
-        # We're simulating that _parse_output filters to just the first result
-        all_results = [
-            OutputData(id="id1", score=0.9, payload={"name": "vector1", "category": "A"}),
-            OutputData(id="id2", score=0.8, payload={"name": "vector2", "category": "B"}),
+def test_search_with_filters():
+    # Exercise public behavior with a real Euclidean index, not a mocked parser.
+    with tempfile.TemporaryDirectory() as temp_dir:
+        store = FAISS(
+            collection_name="behavior",
+            path=os.path.join(temp_dir, "behavior"),
+            embedding_model_dims=2,
+            distance_strategy="euclidean",
+        )
+        payloads = [
+            {"scope": "other"},
+            {"scope": "target", "nested": {"v": 1}},
+            {"scope": "target", "nested": {"v": 2}},
+            {"scope": "target"},
         ]
+        store.insert([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]], payloads, ["o", "a", "b", "c"])
 
-        # Replace the _apply_filters method to handle our test case
-        with patch.object(faiss_instance, "_parse_output", return_value=all_results):
-            with patch.object(faiss_instance, "_apply_filters", side_effect=lambda p, f: p.get("category") == "A"):
-                # Call search with filters
-                results = faiss_instance.search(
-                    query="test query", vectors=query_vector, top_k=2, filters={"category": "A"}
-                )
+        rows = store.search(query="", vectors=[0.0, 0.0], top_k=2, filters={"scope": "target"})
 
-                # Verify numpy.array was called
-                assert mock_np_array.called
-
-                # Verify index.search was called
-                mock_faiss_index.search.assert_called_once()
-
-                # Verify filtered results - since we've mocked everything,
-                # we should get just the result we want
-                assert len(results) == 1
-                assert results[0].id == "id1"
-                assert results[0].score == 0.9
-                assert results[0].payload == {"name": "vector1", "category": "A"}
+        assert [row.id for row in rows] == ["a", "b"]
+        assert [row.score for row in rows] == pytest.approx([0.5, 0.2])
+        assert [row.payload for row in rows] == payloads[1:3]
 
 
 def test_search_with_filters_overfetch_not_truncated(faiss_instance, mock_faiss_index):
@@ -186,7 +164,8 @@ def test_search_with_filters_overfetch_not_truncated(faiss_instance, mock_faiss_
     }
     faiss_instance.index_to_id = {0: "id1", 1: "id2", 2: "id3", 3: "id4"}
 
-    # top_k=2 with filters -> fetch_k = 4; the index returns all four candidates.
+    # With filters, search scans the full index (ntotal) rather than top_k * 2.
+    mock_faiss_index.ntotal = 4
     search_scores = np.array([[0.9, 0.8, 0.7, 0.6]])
     search_indices = np.array([[0, 1, 2, 3]])
     mock_faiss_index.search.return_value = (search_scores, search_indices)
@@ -195,7 +174,7 @@ def test_search_with_filters_overfetch_not_truncated(faiss_instance, mock_faiss_
         query="test query", vectors=query_vector, top_k=2, filters={"category": "A"}
     )
 
-    # Two matching vectors exist among the over-fetched set, so we must get top_k of them.
+    # Two matching vectors exist, so we must get top_k of them in score order.
     assert len(results) == 2
     assert [r.id for r in results] == ["id3", "id4"]
 
@@ -785,3 +764,139 @@ class TestCosineNormalization:
 
             assert results[0].id == "x"
             assert results[0].score == pytest.approx(1.0, abs=1e-5)
+
+
+class TestFilteredSearchLazyMaterialization:
+    """Regression tests for full-index filtered recall and lazy materialization."""
+
+    def _make_store(self, temp_dir: str, name: str, strategy: str = "euclidean", dims: int = 2) -> FAISS:
+        return FAISS(
+            collection_name=name,
+            path=os.path.join(temp_dir, name),
+            distance_strategy=strategy,
+            embedding_model_dims=dims,
+        )
+
+    def test_recall_beyond_previous_two_top_k_cutoff(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "recall_beyond_cutoff")
+            # 15 "bob" vectors rank before all 5 "alice" vectors (past old 2 * top_k = 10).
+            store.insert(
+                vectors=[[0.01 * (i + 1), 0.0] for i in range(15)],
+                payloads=[{"user_id": "bob", "i": i} for i in range(15)],
+                ids=[f"bob-{i}" for i in range(15)],
+            )
+            store.insert(
+                vectors=[[10.0 + i, 0.0] for i in range(5)],
+                payloads=[{"user_id": "alice", "i": i} for i in range(5)],
+                ids=[f"alice-{i}" for i in range(5)],
+            )
+
+            results = store.search(query="", vectors=[0.0, 0.0], top_k=5, filters={"user_id": "alice"})
+
+            assert [r.id for r in results] == [f"alice-{i}" for i in range(5)]
+            assert all(r.payload["user_id"] == "alice" for r in results)
+
+    def test_insufficient_matches_and_empty_results(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "insufficient_and_empty")
+            store.insert(
+                vectors=[[1.0, 0.0], [2.0, 0.0], [3.0, 0.0]],
+                payloads=[{"user_id": "bob"}, {"user_id": "alice"}, {"user_id": "alice"}],
+                ids=["b0", "a0", "a1"],
+            )
+
+            partial = store.search(query="", vectors=[0.0, 0.0], top_k=5, filters={"user_id": "alice"})
+            assert [r.id for r in partial] == ["a0", "a1"]
+
+            none_match = store.search(query="", vectors=[0.0, 0.0], top_k=5, filters={"user_id": "charlie"})
+            assert none_match == []
+
+            zero_k = store.search(query="", vectors=[0.0, 0.0], top_k=0, filters={"user_id": "alice"})
+            assert zero_k == []
+
+    def test_empty_index_with_filters_returns_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "empty_index")
+            assert store.search(query="", vectors=[0.0, 0.0], top_k=3, filters={"user_id": "alice"}) == []
+
+    @pytest.mark.parametrize(
+        "strategy,vectors,query,expected_ids,expected_scores",
+        [
+            ("euclidean", [[0.1, 0.0], [1.0, 0.0], [2.0, 0.0]], [0.0, 0.0], ["t1", "t2"], [0.5, 0.2]),
+            ("cosine", [[0.1, 0.0], [0.2, 0.0], [0.5, 0.5]], [1.0, 0.0], ["t1", "t2"], [1.0, 0.70710677]),
+            ("inner_product", [[5.0, 0.0], [0.2, 0.0], [0.8, 0.0]], [1.0, 0.0], ["t2", "t1"], [0.8, 0.2]),
+        ],
+    )
+    def test_supported_distance_strategies(self, strategy, vectors, query, expected_ids, expected_scores):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, f"strat_{strategy}", strategy=strategy)
+            store.insert(
+                vectors=vectors,
+                payloads=[{"user_id": "other"}, {"user_id": "target"}, {"user_id": "target"}],
+                ids=["o0", "t1", "t2"],
+            )
+
+            results = store.search(query="", vectors=query, top_k=2, filters={"user_id": "target"})
+
+            assert [r.id for r in results] == expected_ids
+            assert [r.score for r in results] == pytest.approx(expected_scores, abs=1e-5)
+
+    def test_payload_shallow_copy_and_empty_payload_semantics(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "payload_semantics")
+            store.insert(
+                vectors=[[1.0, 0.0], [2.0, 0.0]],
+                payloads=[{"user_id": "target", "tag": "orig"}, {}],
+                ids=["t0", "empty"],
+            )
+
+            results = store.search(query="", vectors=[0.0, 0.0], top_k=2, filters={"user_id": "target"})
+
+            # Inherited _apply_filters returns True for empty payloads.
+            assert [r.id for r in results] == ["t0", "empty"]
+            # Top-level mutation on returned payload must not mutate docstore.
+            results[0].payload["tag"] = "mutated"
+            assert store.docstore["t0"]["tag"] == "orig"
+
+    def test_unfiltered_search_keeps_top_k_fetch_and_ranking(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "unfiltered_control")
+            store.insert(
+                vectors=[[1.0, 0.0], [2.0, 0.0], [3.0, 0.0]],
+                payloads=[{"user_id": "a"}, {"user_id": "b"}, {"user_id": "c"}],
+                ids=["id0", "id1", "id2"],
+            )
+
+            with patch.object(store.index, "search", wraps=store.index.search) as spy_search:
+                results = store.search(query="", vectors=[0.0, 0.0], top_k=2)
+
+            assert spy_search.call_args.args[1] == 2
+            assert [r.id for r in results] == ["id0", "id1"]
+
+    def test_filtered_search_only_materializes_accepted_results(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = self._make_store(temp_dir, "lazy_materialization")
+            vectors = [[0.01 * (i + 1), 0.0] for i in range(10)] + [[5.0, 0.0], [6.0, 0.0], [7.0, 0.0]]
+            payloads = [{"user_id": "other"} for _ in range(10)] + [
+                {"user_id": "target", "n": 1},
+                {"user_id": "target", "n": 2},
+                {"user_id": "target", "n": 3},
+            ]
+            ids = [f"o-{i}" for i in range(10)] + ["t-1", "t-2", "t-3"]
+            store.insert(vectors=vectors, payloads=payloads, ids=ids)
+
+            constructed = []
+            real_output_data = OutputData
+
+            def counting_output_data(*args, **kwargs):
+                obj = real_output_data(*args, **kwargs)
+                constructed.append(obj.id)
+                return obj
+
+            with patch("mem0.vector_stores.faiss.OutputData", side_effect=counting_output_data):
+                results = store.search(query="", vectors=[0.0, 0.0], top_k=2, filters={"user_id": "target"})
+
+            assert [r.id for r in results] == ["t-1", "t-2"]
+            # Stops at top_k=2 without constructing objects for the 10 rejected or trailing match.
+            assert constructed == ["t-1", "t-2"]
