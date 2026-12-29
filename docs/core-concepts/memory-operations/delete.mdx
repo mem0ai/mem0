@@ -8,11 +8,11 @@ iconType: "solid"
 
 # Remove Memories Safely
 
-Deleting memories is how you honor compliance requests, undo bad data, or clean up expired sessions. Mem0 lets you delete a specific memory, a list of IDs, or everything that matches a filter.
+Delete memories to remove incorrect facts or clean up expired sessions. Mem0 lets you delete a specific memory, a list of IDs, or everything that matches a filter.
 
 <Info>
   **Why it matters**
-  - Satisfies user erasure (GDPR/CCPA) without touching the rest of your data.
+  - Lets you remove specific memories without affecting other users.
   - Keeps knowledge bases accurate by removing stale or incorrect facts.
   - Works for both the managed Platform API and the OSS SDK.
 </Info>
@@ -34,7 +34,7 @@ Decide whether you’re removing a single memory, a list, or everything that mat
 Call `delete`, `batch_delete`, or `delete_all` with the required IDs or filters.
 </Step>
 <Step title="Verify">
-Confirm the response message, then re-run `search` or check the dashboard/logs to ensure the memory is gone.
+Check the response and repeat the search to verify that the memory no longer appears in results. Check any stored history separately.
 </Step>
 </Steps>
 
@@ -184,14 +184,28 @@ client.deleteAll({ userId: "*", agentId: "*", appId: "*", runId: "*" })
 
 ## Delete with Mem0 OSS
 
+<Warning>
+  In the Python OSS SDK, `Memory` and `AsyncMemory` remove memories from the vector store when you call `delete` or `delete_all`. The default SQLite history database still stores the original text in the `ADD` event and the last value in the `DELETE` event's `old_memory` field.
+
+  If you need to erase the text, include the history database configured by `history_db_path` in your retention and deletion process. The SDK has no per-memory history purge option.
+</Warning>
+
 <CodeGroup>
 ```python Python
+from uuid import uuid4
+
 from mem0 import Memory
 
 memory = Memory()
+user_id = f"demo-{uuid4()}"
+added = memory.add("I like lemons", user_id=user_id, infer=False)
+memory_id = added["results"][0]["id"]
 
-memory.delete(memory_id="mem_123")
-memory.delete_all(user_id="alice")
+memory.delete(memory_id=memory_id)
+events = memory.history(memory_id=memory_id)
+print([event["event"] for event in events])  # Includes ADD and DELETE
+
+# To delete all active memories for this user, use memory.delete_all(user_id=user_id).
 ```
 
 ```typescript TypeScript
@@ -209,7 +223,6 @@ await memory.deleteAll({ userId: "alice" });
 - Forget a user’s preferences at their request.
 - Remove outdated or incorrect facts before they spread.
 - Clean up memories after session expiration or retention deadlines.
-- Comply with privacy legislation (GDPR, CCPA) and internal policies.
 
 <Callout type="tip" icon="plug">
   **MCP Alternative**: With <Link href="/platform/mem0-mcp">Mem0 MCP</Link>, AI agents can delete their own memories when data becomes irrelevant or at user request.
