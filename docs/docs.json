@@ -27,7 +27,8 @@
                     "group": "Start Here",
                     "icon": "home",
                     "pages": [
-                      "introduction"
+                      "introduction",
+                      "introduction.zh-CN"
                     ]
                   }
                 ]
