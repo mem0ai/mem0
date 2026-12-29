@@ -196,3 +196,101 @@ class TestAddEntityIds:
 
         payload = sync_client.client.post.call_args.kwargs["json"]
         assert payload["user_id"] == "u1"
+
+
+def _call_sync(client, filters):
+    return client.search("q", filters=filters)
+
+
+def _call_sync_get_all(client, filters):
+    return client.get_all(filters=filters)
+
+
+async def _call_async(client, filters):
+    return await client.search("q", filters=filters)
+
+
+async def _call_async_get_all(client, filters):
+    return await client.get_all(filters=filters)
+
+
+class TestReadBlankEntityIdsInFilters:
+    """search()/get_all() must reject a blank entity ID inside filters.
+
+    A blank ID matches every memory in the project, so a read meant to be scoped to one
+    user would return other users' memories. Mirrors the delete_all/delete_users guard.
+    """
+
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    def test_sync_search_raises_without_http_call(self, sync_client, field, blank):
+        with pytest.raises(ValueError, match=field):
+            _call_sync(sync_client, {field: blank})
+
+        sync_client.client.post.assert_not_called()
+
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    def test_sync_get_all_raises_without_http_call(self, sync_client, field, blank):
+        with pytest.raises(ValueError, match=field):
+            _call_sync_get_all(sync_client, {field: blank})
+
+        sync_client.client.post.assert_not_called()
+
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    def test_async_search_raises_without_http_call(self, async_client, field):
+        with pytest.raises(ValueError, match=field):
+            asyncio.run(_call_async(async_client, {field: ""}))
+
+        async_client.async_client.post.assert_not_called()
+
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    def test_async_get_all_raises_without_http_call(self, async_client, field):
+        with pytest.raises(ValueError, match=field):
+            asyncio.run(_call_async_get_all(async_client, {field: ""}))
+
+        async_client.async_client.post.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {"AND": [{"user_id": ""}, {"agent_id": "a1"}]},
+            {"OR": [{"agent_id": "a1"}, {"user_id": "   "}]},
+            {"AND": [{"AND": [{"run_id": ""}]}]},
+            {"user_id": {"eq": ""}},
+            {"user_id": {"in": ["alice", ""]}},
+            {"AND": [{"app_id": {"in": ["\t"]}}]},
+        ],
+    )
+    def test_blank_id_in_positive_position_raises(self, sync_client, filters):
+        with pytest.raises(ValueError, match="cannot be empty or whitespace-only"):
+            _call_sync(sync_client, filters)
+
+        sync_client.client.post.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {"user_id": "alice"},
+            {"user_id": "*"},
+            {"user_id": None},
+            {"metadata": {"note": ""}},
+            {"user_id": {"ne": ""}},
+            {"NOT": [{"user_id": ""}]},
+            {"AND": [{"user_id": "alice"}, {"NOT": [{"agent_id": ""}]}]},
+            {"user_id": {"in": ["alice", "bob"]}},
+            None,
+        ],
+    )
+    def test_allowed_filters_still_reach_the_api(self, sync_client, filters):
+        _call_sync(sync_client, filters)
+
+        sync_client.client.post.assert_called_once()
+
+    def test_error_explains_why_a_blank_id_is_unsafe(self, sync_client):
+        with pytest.raises(ValueError) as excinfo:
+            _call_sync(sync_client, {"user_id": ""})
+
+        message = str(excinfo.value)
+        assert "match every memory" in message
+        assert "'*'" in message

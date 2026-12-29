@@ -109,6 +109,48 @@ def _reject_blank_entity_ids(params: Dict[str, Any]) -> None:
             )
 
 
+def _blank_entity_id_in_filters_message(name: str) -> str:
+    return (
+        f"{name} in filters cannot be empty or whitespace-only: an empty ID would match every memory "
+        f"in the project, so a scoped read could return other users' memories. "
+        f"Pass a real ID, or '*' to match every memory on purpose."
+    )
+
+
+def _reject_blank_entity_ids_in_filters(filters: Any) -> None:
+    """Raise on a blank entity ID anywhere a filter can positively match on it.
+
+    Only positive positions are checked: the top level, the branches of AND/OR, an explicit
+    ``eq``, and the members of an ``in`` list. ``NOT`` and ``ne`` narrow a result set rather
+    than widen it, so a blank ID there cannot leak another user's memories and is left alone,
+    as are the ``'*'`` wildcard, non-entity keys such as metadata, and ``None``.
+    """
+    if isinstance(filters, list):
+        for item in filters:
+            _reject_blank_entity_ids_in_filters(item)
+        return
+
+    if not isinstance(filters, dict):
+        return
+
+    for name, value in filters.items():
+        if name in ("AND", "OR"):
+            _reject_blank_entity_ids_in_filters(value)
+            continue
+        if name not in ENTITY_PARAMS:
+            continue
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError(_blank_entity_id_in_filters_message(name))
+        elif isinstance(value, dict):
+            equals = value.get("eq")
+            if isinstance(equals, str) and not equals.strip():
+                raise ValueError(_blank_entity_id_in_filters_message(name))
+            members = value.get("in")
+            if isinstance(members, list) and any(isinstance(m, str) and not m.strip() for m in members):
+                raise ValueError(_blank_entity_id_in_filters_message(name))
+
+
 def _maybe_alias_anon_to_email(user_email):
     """Fire $identify per prior anon ID so PostHog merges them into email.
 
@@ -412,6 +454,7 @@ class MemoryClient:
             )
 
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
+        _reject_blank_entity_ids_in_filters(kwargs.get("filters"))
         params = self._prepare_params(kwargs)
 
         query_params = {key: params.pop(key) for key in ("page", "page_size") if key in params}
@@ -461,6 +504,7 @@ class MemoryClient:
             )
 
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
+        _reject_blank_entity_ids_in_filters(kwargs.get("filters"))
         params = self._prepare_params(kwargs)
         query = _validate_and_trim_search_query(query)
         payload = {"query": query, **params}
@@ -1497,6 +1541,7 @@ class AsyncMemoryClient:
             )
 
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
+        _reject_blank_entity_ids_in_filters(kwargs.get("filters"))
         params = self._prepare_params(kwargs)
 
         query_params = {key: params.pop(key) for key in ("page", "page_size") if key in params}
@@ -1546,6 +1591,7 @@ class AsyncMemoryClient:
             )
 
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
+        _reject_blank_entity_ids_in_filters(kwargs.get("filters"))
         params = self._prepare_params(kwargs)
         query = _validate_and_trim_search_query(query)
         payload = {"query": query, **params}
