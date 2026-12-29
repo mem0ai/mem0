@@ -97,6 +97,16 @@ const memory = new Memory({
 
 For the full provider catalog, history stores, and every config option, see [Configuration](/open-source/configuration).
 
+## Close a memory instance
+
+Reuse the instance across requests. At shutdown, wait for pending operations to finish,
+then call `await memory.close()` to release the history manager and supported vector
+store resources. Closing preserves stored data and is safe to repeat. Create a new
+instance to resume work.
+
+Use `reset()` only when you intend to delete stored memories. It rebuilds the
+stores so the same instance can continue serving requests.
+
 ## What's next?
 
 <CardGroup cols={3}>
