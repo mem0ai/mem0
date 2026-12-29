@@ -10,20 +10,27 @@ Create an API key in the [PopNow API console](https://popnow.ai/api/console/keys
 
 ## Usage
 
+Set `POPNOW_API_KEY` for the chat model and `OPENAI_API_KEY` for the default embedding model in your environment.
+
+<Note>
+  Leave `OPENROUTER_API_KEY` unset when you use this configuration. If it is set, the `openai` provider sends requests to OpenRouter instead of `openai_base_url`.
+</Note>
+
 ```python
 import os
 from mem0 import Memory
 
-os.environ["OPENAI_API_KEY"] = "your-api-key" # used for embedding model
+popnow_key = os.environ.get("POPNOW_API_KEY", "").strip()
+if not popnow_key:
+    raise ValueError("Set POPNOW_API_KEY before creating the memory client.")
 
 config = {
     "llm": {
         "provider": "openai",
         "config": {
             "model": "anthropic/claude-sonnet-5.5/chat",
-            "api_key": os.environ.get("POPNOW_API_KEY"),
+            "api_key": popnow_key,
             "openai_base_url": "https://api.popnow.ai/v1",
-            "temperature": 0.2,
             "max_tokens": 2000,
         }
     }
@@ -38,10 +45,6 @@ messages = [
 ]
 m.add(messages, user_id="alice", metadata={"category": "movies"})
 ```
-
-<Note>
-  Leave `OPENROUTER_API_KEY` unset when you use this configuration. If it is set, the `openai` provider sends requests to OpenRouter instead of `openai_base_url`.
-</Note>
 
 ## Config
 
