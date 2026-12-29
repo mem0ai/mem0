@@ -332,12 +332,12 @@ class ChromaDB(VectorStoreBase):
             """Recursively translate a filter dict to ChromaDB's where grammar."""
             clauses = []
             for key, value in node.items():
-                if key == "$and":
+                if key in ("$and", "AND"):
                     sub_clauses = [c for cond in value if (c := translate(cond, negated=negated)) is not None]
                     combined = combine(sub_clauses, "$or" if negated else "$and")
                     if combined is not None:
                         clauses.append(combined)
-                elif key == "$or":
+                elif key in ("$or", "OR"):
                     sub_clauses = [translate(cond, negated=negated) for cond in value]
                     if not negated and any(c is None for c in sub_clauses):
                         # A branch with no constraint (only wildcards) matches every record,
@@ -346,7 +346,7 @@ class ChromaDB(VectorStoreBase):
                     combined = combine([c for c in sub_clauses if c is not None], "$and" if negated else "$or")
                     if combined is not None:
                         clauses.append(combined)
-                elif key == "$not":
+                elif key in ("$not", "NOT"):
                     if isinstance(value, dict):
                         combined = translate(value, negated=not negated)
                     else:
