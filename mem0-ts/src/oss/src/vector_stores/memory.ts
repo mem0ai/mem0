@@ -14,6 +14,19 @@ interface MemoryVector {
   payload: Record<string, any>;
 }
 
+const COMPARISON_OPERATORS = new Set([
+  "eq",
+  "ne",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "in",
+  "nin",
+  "contains",
+  "icontains",
+]);
+
 export class MemoryVectorStore implements VectorStore {
   private db: Database.Database;
   private dimension: number;
@@ -91,7 +104,8 @@ export class MemoryVectorStore implements VectorStore {
 
   /**
    * Check if a single field condition matches the payload.
-   * Supports comparison operators: eq, ne, gt, gte, lt, lte, in, nin, contains, icontains
+   * Supports comparison operators: eq, ne, gt, gte, lt, lte, in, nin, contains, icontains.
+   * When a field condition combines multiple operators, all of them must match.
    */
   private matchFieldCondition(
     payload: Record<string, any>,
@@ -115,46 +129,50 @@ export class MemoryVectorStore implements VectorStore {
       return value.includes(payloadValue);
     }
 
-    // Handle comparison operators
-    if ("eq" in value) {
-      return payloadValue === value.eq;
-    }
-    if ("ne" in value) {
-      return payloadValue !== value.ne;
-    }
-    if ("gt" in value) {
-      return payloadValue > value.gt;
-    }
-    if ("gte" in value) {
-      return payloadValue >= value.gte;
-    }
-    if ("lt" in value) {
-      return payloadValue < value.lt;
-    }
-    if ("lte" in value) {
-      return payloadValue <= value.lte;
-    }
-    if ("in" in value) {
-      return Array.isArray(value.in) && value.in.includes(payloadValue);
-    }
-    if ("nin" in value) {
-      return !Array.isArray(value.nin) || !value.nin.includes(payloadValue);
-    }
-    if ("contains" in value) {
-      return (
-        typeof payloadValue === "string" &&
-        payloadValue.includes(value.contains)
-      );
-    }
-    if ("icontains" in value) {
-      return (
-        typeof payloadValue === "string" &&
-        payloadValue.toLowerCase().includes(value.icontains.toLowerCase())
-      );
-    }
+    const operators = Object.entries(value as Record<string, any>) as [
+      string,
+      any,
+    ][];
 
     // Unknown operator - treat as nested object for equality (shouldn't happen normally)
-    return payloadValue === value;
+    if (
+      operators.length === 0 ||
+      operators.some(([operator]) => !COMPARISON_OPERATORS.has(operator))
+    ) {
+      return payloadValue === value;
+    }
+
+    return operators.every(([operator, operand]) => {
+      switch (operator) {
+        case "eq":
+          return payloadValue === operand;
+        case "ne":
+          return payloadValue !== operand;
+        case "gt":
+          return payloadValue > operand;
+        case "gte":
+          return payloadValue >= operand;
+        case "lt":
+          return payloadValue < operand;
+        case "lte":
+          return payloadValue <= operand;
+        case "in":
+          return Array.isArray(operand) && operand.includes(payloadValue);
+        case "nin":
+          return !Array.isArray(operand) || !operand.includes(payloadValue);
+        case "contains":
+          return (
+            typeof payloadValue === "string" && payloadValue.includes(operand)
+          );
+        case "icontains":
+          return (
+            typeof payloadValue === "string" &&
+            payloadValue.toLowerCase().includes(operand.toLowerCase())
+          );
+        default:
+          return false;
+      }
+    });
   }
 
   /**
