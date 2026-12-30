@@ -92,44 +92,13 @@ def _vector_store_list_rows(listed):
 
 # Fields that hold runtime auth/connection objects and must be preserved.
 # These are non-serializable objects (e.g. AWSV4SignerAuth, RequestsHttpConnection)
-# needed by clients like OpenSearch — not sensitive strings to redact.
+# needed by clients like OpenSearch.
 _RUNTIME_FIELDS = frozenset({
     "http_auth",
     "auth",
     "connection_class",
     "ssl_context",
 })
-
-# Fields that are known to contain sensitive secrets and must be redacted.
-_SENSITIVE_FIELDS_EXACT = frozenset({
-    "api_key",
-    "secret_key",
-    "private_key",
-    "access_key",
-    "password",
-    "credentials",
-    "credential",
-    "secret",
-    "token",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "session_token",
-    "client_secret",
-    "auth_client_secret",
-    "azure_client_secret",
-    "service_account_json",
-    "aws_session_token",
-})
-
-# Suffixes that indicate a field likely holds a secret value.
-_SENSITIVE_SUFFIXES = (
-    "_password",
-    "_secret",
-    "_token",
-    "_credential",
-    "_credentials",
-)
 
 # Entity parameters that must be passed via filters, not top-level kwargs
 ENTITY_PARAMS = frozenset({"user_id", "agent_id", "run_id"})
@@ -251,28 +220,24 @@ def _validate_and_trim_search_query(query: str) -> str:
     return trimmed
 
 
-def _is_sensitive_field(field_name: str) -> bool:
-    """Check if a field should be redacted for telemetry safety.
-
-    Uses a layered approach:
-    1. Runtime fields (allowlist) — always preserved, highest priority.
-    2. Exact deny list — known secret field names.
-    3. Suffix deny list — catches patterns like db_password, auth_secret, etc.
-    """
-    name = field_name.lower().strip()
-    if name in _RUNTIME_FIELDS:
-        return False
-    if name in _SENSITIVE_FIELDS_EXACT:
-        return True
-    return any(name.endswith(suffix) for suffix in _SENSITIVE_SUFFIXES)
-
-
 def _safe_deepcopy_config(config):
-    """Safely deepcopy config, falling back to dict-based cloning for non-serializable objects."""
+    """Safely clone a config, falling back to dict-based cloning for non-copyable objects.
+
+    Every consumer of this helper builds a *real* vector store from the clone
+    (the lazily-initialized entity store, the async telemetry store), so all
+    fields — credentials included — must survive the fallback. Telemetry events
+    never carry config contents, so no redaction is needed here.
+    """
     try:
         return deepcopy(config)
     except Exception as e:
         logger.debug(f"Deepcopy failed, using dict-based cloning: {e}")
+
+        # Plain dict configs (the usual runtime type of
+        # config.vector_store.config) have no __dict__ of their own; a shallow
+        # copy preserves every value, including the one deepcopy choked on.
+        if isinstance(config, dict):
+            return dict(config)
 
         config_class = type(config)
 
@@ -284,12 +249,11 @@ def _safe_deepcopy_config(config):
         else:
             clone_dict = dict(config.__dict__)
 
-        # Restore runtime fields, redact sensitive ones
-        for field_name in list(clone_dict.keys()):
-            if field_name in _RUNTIME_FIELDS and hasattr(config, field_name):
+        # Restore runtime connection/auth objects that model_dump may have
+        # dropped — the clone is used to build a working store.
+        for field_name in _RUNTIME_FIELDS:
+            if field_name in clone_dict and hasattr(config, field_name):
                 clone_dict[field_name] = getattr(config, field_name)
-            elif _is_sensitive_field(field_name):
-                clone_dict[field_name] = None
 
         try:
             return config_class(**clone_dict)
