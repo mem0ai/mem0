@@ -3,7 +3,7 @@ import logging
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -1378,3 +1378,221 @@ async def test_async_update_reports_not_found_when_store_finds_nothing(mocker):
         await memory._update_memory("m1", "new", {"new": [0.1, 0.2, 0.3]})
 
     memory.db.add_history.assert_not_called()
+
+
+class TestProcessMetadataFiltersRepeatedOperators:
+    """Regression tests for repeated operators on the same field in AND filters (#8085)."""
+
+    @pytest.mark.parametrize("memory_cls", [Memory, AsyncMemory])
+    @pytest.mark.parametrize(
+        "conditions, expected",
+        [
+            ([{"priority": {"gt": 5}}, {"priority": {"gt": 2}}], {"priority": {"gt": 5}}),
+            ([{"priority": {"gt": 2}}, {"priority": {"gt": 5}}], {"priority": {"gt": 5}}),
+            ([{"priority": {"gte": 5}}, {"priority": {"gte": 2}}], {"priority": {"gte": 5}}),
+            ([{"priority": {"gte": 2}}, {"priority": {"gte": 5}}], {"priority": {"gte": 5}}),
+            ([{"priority": {"lt": 3}}, {"priority": {"lt": 9}}], {"priority": {"lt": 3}}),
+            ([{"priority": {"lt": 9}}, {"priority": {"lt": 3}}], {"priority": {"lt": 3}}),
+            ([{"priority": {"lte": 3}}, {"priority": {"lte": 9}}], {"priority": {"lte": 3}}),
+            ([{"priority": {"lte": 9}}, {"priority": {"lte": 3}}], {"priority": {"lte": 3}}),
+            (
+                [{"priority": {"gt": 5, "lt": 10}}, {"priority": {"gt": 2, "lt": 8}}],
+                {"priority": {"gt": 5, "lt": 8}},
+            ),
+            (
+                [{"created_at": {"gt": "2025-06-01"}}, {"created_at": {"gt": "2025-01-01"}}],
+                {"created_at": {"gt": "2025-06-01"}},
+            ),
+            (
+                [
+                    {"created_at": {"gt": "2025-01-01T00:00:00Z"}},
+                    {"created_at": {"gt": "2025-01-01T02:00:00+03:00"}},
+                ],
+                {"created_at": {"gt": "2025-01-01T00:00:00Z"}},
+            ),
+            (
+                [{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}],
+                {"category": {"in": []}},
+            ),
+            (
+                [{"category": {"in": ["work", "personal"]}}, {"category": {"in": ["personal", "archived"]}}],
+                {"category": {"in": ["personal"]}},
+            ),
+            (
+                [{"flag": {"in": [True]}}, {"flag": {"in": [1]}}],
+                {"flag": {"in": []}},
+            ),
+            (
+                [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}],
+                {"category": {"nin": ["work", "personal"]}},
+            ),
+            (
+                [{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}, {"category": {"ne": "archived"}}],
+                {"category": {"nin": ["work", "personal", "archived"]}},
+            ),
+            (
+                [{"category": {"ne": "work"}}, {"category": {"ne": "work"}}],
+                {"category": {"ne": "work"}},
+            ),
+            (
+                [{"category": {"nin": ["work", "personal"]}}, {"category": {"nin": ["personal", "archived"]}}],
+                {"category": {"nin": ["work", "personal", "archived"]}},
+            ),
+            (
+                [{"category": {"ne": "work"}}, {"category": {"nin": ["personal", "archived"]}}],
+                {"category": {"nin": ["work", "personal", "archived"]}},
+            ),
+            (
+                [{"category": {"nin": ["work", "personal"]}}, {"category": {"ne": "archived"}}],
+                {"category": {"nin": ["work", "personal", "archived"]}},
+            ),
+            (
+                [{"category": {"eq": "work"}}, {"category": {"eq": "work"}}],
+                {"category": {"eq": "work"}},
+            ),
+            (
+                [{"category": {"eq": "work"}}, {"category": {"eq": "personal"}}],
+                {"category": {"eq": "work"}, "$and": [{"category": {"eq": "personal"}}]},
+            ),
+            (
+                [{"note": {"contains": "alpha"}}, {"note": {"contains": "beta"}}],
+                {"note": {"contains": "alpha"}, "$and": [{"note": {"contains": "beta"}}]},
+            ),
+            (
+                [{"note": {"icontains": "alpha"}}, {"note": {"icontains": "beta"}}, {"note": {"icontains": "beta"}}],
+                {"note": {"icontains": "alpha"}, "$and": [{"note": {"icontains": "beta"}}]},
+            ),
+            (
+                [{"priority": {"gt": 5}}, {"priority": {"gt": "2025-01-01"}}],
+                {"priority": {"gt": 5}, "$and": [{"priority": {"gt": "2025-01-01"}}]},
+            ),
+        ],
+    )
+    def test_repeated_operator_in_and(self, memory_cls, conditions, expected):
+        mem = memory_cls.__new__(memory_cls)
+        result = mem._process_metadata_filters({"user_id": "alice", "AND": conditions})
+        assert result == {"user_id": "alice", **expected}
+
+    @pytest.mark.parametrize("memory_cls", [Memory, AsyncMemory])
+    def test_top_level_and_sibling_repeated_operator(self, memory_cls):
+        mem = memory_cls.__new__(memory_cls)
+        result = mem._process_metadata_filters(
+            {"user_id": "alice", "priority": {"gt": 5}, "AND": [{"priority": {"gt": 2}}]}
+        )
+        assert result == {"user_id": "alice", "priority": {"gt": 5}}
+
+    @pytest.mark.parametrize("memory_cls", [Memory, AsyncMemory])
+    def test_input_lists_are_not_mutated(self, memory_cls):
+        mem = memory_cls.__new__(memory_cls)
+        first = ["work", "personal"]
+        second = ["personal", "archived"]
+        mem._process_metadata_filters(
+            {"AND": [{"category": {"nin": first}}, {"category": {"nin": second}}]}
+        )
+        assert first == ["work", "personal"]
+        assert second == ["personal", "archived"]
+
+    @staticmethod
+    def _build_qdrant_store():
+        from mem0.vector_stores.qdrant import Qdrant
+
+        store = Qdrant(collection_name="repro_8085", embedding_model_dims=3, path=":memory:")
+        store._bm25_encoder = False
+        store.insert(
+            vectors=[[1.0, 0.0, 0.0]] * 5,
+            payloads=[
+                {"data": f"p{i}", "user_id": "alice", "category": cat, "priority": prio, "note": note}
+                for i, (cat, prio, note) in enumerate(
+                    [
+                        ("work", 1, "alpha beta"),
+                        ("work", 6, "alpha gamma"),
+                        ("personal", 3, "beta gamma"),
+                        ("personal", 8, "delta"),
+                        ("archived", 4, "alpha beta gamma"),
+                    ]
+                )
+            ],
+            ids=[0, 1, 2, 3, 4],
+        )
+        return store
+
+    @staticmethod
+    def _stub_embedder():
+        class _StubEmbedder:
+            def embed(self, text, memory_action):
+                return [1.0, 0.0, 0.0]
+
+        return _StubEmbedder()
+
+    @pytest.mark.parametrize(
+        "and_conditions, expected_ids",
+        [
+            ([{"priority": {"gt": 5}}, {"priority": {"gt": 2}}], [1, 3]),
+            ([{"priority": {"gt": 2}}, {"priority": {"gt": 5}}], [1, 3]),
+            ([{"priority": {"lt": 3}}, {"priority": {"lt": 9}}], [0]),
+            ([{"priority": {"lt": 9}}, {"priority": {"lt": 3}}], [0]),
+            ([{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}], []),
+            ([{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}], [4]),
+            ([{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}, {"category": {"ne": "archived"}}], []),
+            ([{"note": {"contains": "alpha"}}, {"note": {"contains": "beta"}}], [0, 4]),
+            ([{"category": {"eq": "work"}}, {"category": {"eq": "personal"}}], []),
+        ],
+    )
+    def test_sync_search_qdrant_repeated_operators(self, and_conditions, expected_ids):
+        mem = Memory.__new__(Memory)
+        mem.vector_store = self._build_qdrant_store()
+        mem.embedding_model = self._stub_embedder()
+        mem.api_version = "v1.1"
+        mem.reranker = None
+
+        with (
+            patch("mem0.memory.main.capture_event"),
+            patch("mem0.memory.main.lemmatize_for_bm25", side_effect=lambda t: t),
+            patch("mem0.memory.main.extract_entities", return_value=[]),
+            patch("mem0.memory.main.display_first_run_notice"),
+        ):
+            results = mem.search(
+                "memory",
+                filters={"user_id": "alice", "AND": and_conditions},
+                threshold=0.0,
+            )["results"]
+
+        assert sorted(int(r["id"]) for r in results) == expected_ids
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "and_conditions, expected_ids",
+        [
+            ([{"priority": {"gt": 5}}, {"priority": {"gt": 2}}], [1, 3]),
+            ([{"priority": {"gt": 2}}, {"priority": {"gt": 5}}], [1, 3]),
+            ([{"priority": {"lt": 3}}, {"priority": {"lt": 9}}], [0]),
+            ([{"priority": {"lt": 9}}, {"priority": {"lt": 3}}], [0]),
+            ([{"category": {"in": ["work"]}}, {"category": {"in": ["personal"]}}], []),
+            ([{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}], [4]),
+            ([{"category": {"ne": "work"}}, {"category": {"ne": "personal"}}, {"category": {"ne": "archived"}}], []),
+            ([{"note": {"contains": "alpha"}}, {"note": {"contains": "beta"}}], [0, 4]),
+            ([{"category": {"eq": "work"}}, {"category": {"eq": "personal"}}], []),
+        ],
+    )
+    async def test_async_search_qdrant_repeated_operators(self, and_conditions, expected_ids):
+        mem = AsyncMemory.__new__(AsyncMemory)
+        mem.vector_store = self._build_qdrant_store()
+        mem.embedding_model = self._stub_embedder()
+        mem.api_version = "v1.1"
+        mem.reranker = None
+
+        with (
+            patch("mem0.memory.main.capture_event"),
+            patch("mem0.memory.main.lemmatize_for_bm25", side_effect=lambda t: t),
+            patch("mem0.memory.main.extract_entities", return_value=[]),
+            patch("mem0.memory.main.display_first_run_notice_async", return_value=None),
+        ):
+            results = (
+                await mem.search(
+                    "memory",
+                    filters={"user_id": "alice", "AND": and_conditions},
+                    threshold=0.0,
+                )
+            )["results"]
+
+        assert sorted(int(r["id"]) for r in results) == expected_ids
