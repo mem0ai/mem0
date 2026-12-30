@@ -125,28 +125,45 @@ class GeminiLLM(LLMBase):
             list: The list of tools in the required format.
         """
 
-        def remove_additional_properties(data):
-            """Recursively removes 'additionalProperties' from nested dictionaries."""
-            if isinstance(data, dict):
-                filtered_dict = {
-                    key: remove_additional_properties(value)
-                    for key, value in data.items()
-                    if not (key == "additionalProperties")
-                }
-                return filtered_dict
-            else:
-                return data
+        schema_map_keys = ("properties", "$defs", "defs", "definitions", "patternProperties", "dependentSchemas")
+        schema_list_keys = ("anyOf", "any_of", "oneOf", "allOf", "prefixItems")
+        schema_single_keys = ("not", "if", "then", "else", "contains", "propertyNames")
+
+        def remove_additional_properties(schema):
+            """Recursively remove the JSON Schema 'additionalProperties' keyword
+            without stripping user-defined property/definition names or literal values."""
+            if not isinstance(schema, dict):
+                return schema
+
+            cleaned = {}
+            for key, value in schema.items():
+                if key == "additionalProperties":
+                    continue
+                if key in schema_map_keys and isinstance(value, dict):
+                    cleaned[key] = {name: remove_additional_properties(subschema) for name, subschema in value.items()}
+                elif key in schema_list_keys and isinstance(value, list):
+                    cleaned[key] = [remove_additional_properties(item) for item in value]
+                elif key == "items":
+                    if isinstance(value, list):
+                        cleaned[key] = [remove_additional_properties(item) for item in value]
+                    else:
+                        cleaned[key] = remove_additional_properties(value)
+                elif key in schema_single_keys and isinstance(value, dict):
+                    cleaned[key] = remove_additional_properties(value)
+                else:
+                    cleaned[key] = value
+            return cleaned
 
         if tools:
             function_declarations = []
             for tool in tools:
-                func = tool["function"].copy()
-                cleaned_func = remove_additional_properties(func)
+                func = tool["function"]
+                parameters = remove_additional_properties(func.get("parameters", {}))
 
                 function_declaration = types.FunctionDeclaration(
-                    name=cleaned_func["name"],
-                    description=cleaned_func.get("description", ""),
-                    parameters=cleaned_func.get("parameters", {}),
+                    name=func["name"],
+                    description=func.get("description", ""),
+                    parameters=parameters,
                 )
                 function_declarations.append(function_declaration)
 

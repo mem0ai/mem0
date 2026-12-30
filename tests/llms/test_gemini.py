@@ -298,3 +298,130 @@ def test_init_base_config_respects_vertexai_env(monkeypatch):
     with patch("mem0.llms.gemini.genai.Client") as mock_client_class:
         GeminiLLM(BaseLlmConfig(model="gemini-2.0-flash", api_key="ignored-key"))
     mock_client_class.assert_called_once_with(vertexai=True, project="env-project", location="us-west1")
+
+
+def test_reformat_tools_preserves_parameter_named_additional_properties(mock_gemini_client: Mock):
+    """Stripping the JSON Schema additionalProperties keyword must not drop a tool
+    parameter literally named 'additionalProperties' (top-level or nested)."""
+    llm = GeminiLLM(BaseLlmConfig(model="gemini-2.0-flash"))
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "configure_schema",
+                "description": "Configure JSON schema options",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "additionalProperties": {"type": "boolean"},
+                        "nested": {
+                            "type": "object",
+                            "properties": {"additionalProperties": {"type": "boolean"}},
+                            "required": ["additionalProperties"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "required": ["additionalProperties"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+
+    formatted = llm._reformat_tools(tools)
+    schema = formatted[0].function_declarations[0].parameters
+
+    assert schema.additional_properties is None
+    assert "additionalProperties" in schema.properties
+    assert schema.properties["additionalProperties"].type == types.Type.BOOLEAN
+    assert schema.required == ["additionalProperties"]
+
+    nested_schema = schema.properties["nested"]
+    assert nested_schema.additional_properties is None
+    assert "additionalProperties" in nested_schema.properties
+    assert nested_schema.properties["additionalProperties"].type == types.Type.BOOLEAN
+    assert nested_schema.required == ["additionalProperties"]
+
+    # Input dict must remain unmutated
+    assert tools[0]["function"]["parameters"]["additionalProperties"] is False
+
+
+def test_reformat_tools_strips_additional_properties_in_nested_schemas_and_preserves_literals(
+    mock_gemini_client: Mock,
+):
+    """Schema-level additionalProperties is stripped inside anyOf/items/defs while
+    preserving parameter/definition names and literal default/example values."""
+    llm = GeminiLLM(BaseLlmConfig(model="gemini-2.0-flash"))
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "update_rules",
+                "description": "Update validation rules",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "rule": {
+                            "anyOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {"additionalProperties": {"type": "boolean"}},
+                                    "required": ["additionalProperties"],
+                                    "additionalProperties": False,
+                                },
+                                {"type": "string"},
+                            ]
+                        },
+                        "schemas": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"additionalProperties": {"type": "boolean"}},
+                                "required": ["additionalProperties"],
+                                "additionalProperties": False,
+                            },
+                        },
+                        "defaults": {
+                            "type": "object",
+                            "default": {"additionalProperties": False},
+                            "example": {"additionalProperties": True},
+                            "additionalProperties": False,
+                        },
+                    },
+                    "defs": {
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {"strict": {"type": "boolean"}},
+                            "additionalProperties": False,
+                        }
+                    },
+                    "required": ["rule"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+
+    formatted = llm._reformat_tools(tools)
+    schema = formatted[0].function_declarations[0].parameters
+
+    assert schema.additional_properties is None
+
+    any_of_branch = schema.properties["rule"].any_of[0]
+    assert any_of_branch.additional_properties is None
+    assert "additionalProperties" in any_of_branch.properties
+    assert any_of_branch.required == ["additionalProperties"]
+
+    item_schema = schema.properties["schemas"].items
+    assert item_schema.additional_properties is None
+    assert "additionalProperties" in item_schema.properties
+    assert item_schema.required == ["additionalProperties"]
+
+    defaults_schema = schema.properties["defaults"]
+    assert defaults_schema.additional_properties is None
+    assert defaults_schema.default == {"additionalProperties": False}
+    assert defaults_schema.example == {"additionalProperties": True}
+
+    assert "additionalProperties" in schema.defs
+    assert schema.defs["additionalProperties"].additional_properties is None
+    assert "strict" in schema.defs["additionalProperties"].properties
