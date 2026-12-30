@@ -16,6 +16,7 @@ class SQLiteManager:
         self._migrate_history_table()
         self._create_history_table()
         self._create_messages_table()
+        self._create_extracted_memories_table()
 
     def _migrate_history_table(self) -> None:
         """
@@ -147,6 +148,25 @@ class SQLiteManager:
                 logger.error(f"Failed to create messages table: {e}")
                 raise
 
+    def _create_extracted_memories_table(self) -> None:
+        with self._lock:
+            try:
+                self.connection.execute("BEGIN")
+                self.connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS extracted_memories (
+                        memory_id TEXT PRIMARY KEY,
+                        session_scope TEXT,
+                        memory TEXT
+                    )
+                """
+                )
+                self.connection.execute("COMMIT")
+            except Exception as e:
+                self.connection.execute("ROLLBACK")
+                logger.error(f"Failed to create extracted_memories table: {e}")
+                raise
+
     def add_history(
         self,
         memory_id: str,
@@ -184,6 +204,13 @@ class SQLiteManager:
                         role,
                     ),
                 )
+                # Keep the memories that the next extraction prompt lists up to date.
+                if event == "DELETE":
+                    self.connection.execute("DELETE FROM extracted_memories WHERE memory_id = ?", (memory_id,))
+                elif event == "UPDATE":
+                    self.connection.execute(
+                        "UPDATE extracted_memories SET memory = ? WHERE memory_id = ?", (new_memory, memory_id)
+                    )
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")
@@ -323,8 +350,45 @@ class SQLiteManager:
             for r in rows
         ]
 
+    def save_extracted_memories(self, memories: List[Dict[str, Any]], session_scope: str) -> None:
+        """Remember what was just extracted, so that the next add() doesn't extract it again."""
+        if not memories:
+            return
+        with self._lock:
+            try:
+                self.connection.execute("BEGIN")
+                self.connection.executemany(
+                    "INSERT OR REPLACE INTO extracted_memories (memory_id, session_scope, memory) VALUES (?, ?, ?)",
+                    [(m["id"], session_scope, m["memory"]) for m in memories],
+                )
+                # Keep the most recent 20 for this scope, as the prompt says. The derived
+                # table is there for the same reason as in save_messages().
+                self.connection.execute(
+                    """
+                    DELETE FROM extracted_memories WHERE session_scope = ? AND rowid NOT IN (
+                        SELECT rowid FROM (
+                            SELECT rowid FROM extracted_memories WHERE session_scope = ? ORDER BY rowid DESC LIMIT 20
+                        )
+                    )
+                """,
+                    (session_scope, session_scope),
+                )
+                self.connection.execute("COMMIT")
+            except Exception as e:
+                self.connection.execute("ROLLBACK")
+                logger.error(f"Failed to save extracted memories: {e}")
+                raise
+
+    def get_recently_extracted_memories(self, session_scope: str) -> List[str]:
+        """The text of the memories that the last add() calls in this scope extracted, oldest first."""
+        with self._lock:
+            cur = self.connection.execute(
+                "SELECT memory FROM extracted_memories WHERE session_scope = ? ORDER BY rowid", (session_scope,)
+            )
+            return [row[0] for row in cur.fetchall()]
+
     def reset(self) -> None:
-        """Drop both tables. Caller is expected to replace this instance."""
+        """Drop all tables. Caller is expected to replace this instance."""
         if not self.connection:
             raise RuntimeError("Cannot reset a closed SQLiteManager")
         with self._lock:
@@ -332,6 +396,7 @@ class SQLiteManager:
                 self.connection.execute("BEGIN")
                 self.connection.execute("DROP TABLE IF EXISTS history")
                 self.connection.execute("DROP TABLE IF EXISTS messages")
+                self.connection.execute("DROP TABLE IF EXISTS extracted_memories")
                 self.connection.execute("COMMIT")
             except Exception as e:
                 self.connection.execute("ROLLBACK")

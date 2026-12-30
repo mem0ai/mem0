@@ -920,6 +920,7 @@ class Memory(MemoryBase):
         # Phase 0: Context gathering
         session_scope = _build_session_scope(filters)
         last_messages = self.db.get_last_messages(session_scope, limit=10)
+        recently_extracted = self.db.get_recently_extracted_memories(session_scope)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -948,6 +949,7 @@ class Memory(MemoryBase):
         custom_instr = prompt or self.custom_instructions
 
         user_prompt = generate_additive_extraction_prompt(
+            recently_extracted_memories=recently_extracted,
             existing_memories=existing_memories,
             new_messages=parsed_messages,
             last_k_messages=last_messages,
@@ -1210,6 +1212,7 @@ class Memory(MemoryBase):
             {"id": r[0], "memory": r[1], "event": "ADD"}
             for r in persisted_records
         ]
+        self.db.save_extracted_memories(returned_memories, session_scope)
 
         keys, encoded_ids = process_telemetry_filters(filters)
         capture_event(
@@ -2604,6 +2607,7 @@ class AsyncMemory(MemoryBase):
         # Phase 0: Context gathering
         session_scope = _build_session_scope(effective_filters)
         last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10)
+        recently_extracted = await asyncio.to_thread(self.db.get_recently_extracted_memories, session_scope)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -2633,6 +2637,7 @@ class AsyncMemory(MemoryBase):
         custom_instr = prompt or self.custom_instructions
 
         user_prompt = generate_additive_extraction_prompt(
+            recently_extracted_memories=recently_extracted,
             existing_memories=existing_memories,
             new_messages=parsed_messages,
             last_k_messages=last_messages,
@@ -2893,6 +2898,7 @@ class AsyncMemory(MemoryBase):
             {"id": r[0], "memory": r[1], "event": "ADD"}
             for r in persisted_records
         ]
+        await asyncio.to_thread(self.db.save_extracted_memories, returned_memories, session_scope)
 
         keys, encoded_ids = process_telemetry_filters(effective_filters)
         capture_event(

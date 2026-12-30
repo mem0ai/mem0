@@ -9,6 +9,7 @@ import pytest
 
 from mem0.exceptions import LLMError, VectorStoreError
 from mem0.memory.main import AsyncMemory, Memory
+from mem0.memory.storage import SQLiteManager
 
 
 def _setup_mocks(mocker):
@@ -1378,3 +1379,41 @@ async def test_async_update_reports_not_found_when_store_finds_nothing(mocker):
         await memory._update_memory("m1", "new", {"new": [0.1, 0.2, 0.3]})
 
     memory.db.add_history.assert_not_called()
+
+
+class TestRecentlyExtractedMemories:
+    """The LLM sees the last messages again with every add(), so it has to know what was already extracted from them."""
+
+    @staticmethod
+    def _prepare(memory, mocker, tmp_path):
+        mocker.patch("mem0.memory.main.capture_event")
+        memory.db = SQLiteManager(str(tmp_path / "history.db"))
+        memory.custom_instructions = None
+        memory.llm.generate_response.side_effect = [
+            json.dumps({"memory": [{"id": "0", "text": "User works at Volvo"}]}),
+            json.dumps({"memory": []}),
+        ]
+        memory.embedding_model.embed_batch.side_effect = lambda texts, *_: [[0.1, 0.2, 0.3] for _ in texts]
+
+    @staticmethod
+    def _shown(memory):
+        """What each prompt says has already been extracted."""
+        prompts = [call.kwargs["messages"][1]["content"] for call in memory.llm.generate_response.call_args_list]
+        return [json.loads(p.split("## Recently Extracted Memories\n")[1].split("\n")[0]) for p in prompts]
+
+    def test_sync(self, mocker, tmp_path):
+        _setup_mocks(mocker)
+        memory = Memory()
+        self._prepare(memory, mocker, tmp_path)
+        for text in ("I work at Volvo.", "Nice weather today."):
+            memory._add_to_vector_store([{"role": "user", "content": text}], {}, {"user_id": "sam"}, infer=True)
+        assert self._shown(memory) == [[], ["User works at Volvo"]]
+
+    @pytest.mark.asyncio
+    async def test_async(self, mocker, tmp_path):
+        _setup_mocks(mocker)
+        memory = AsyncMemory()
+        self._prepare(memory, mocker, tmp_path)
+        for text in ("I work at Volvo.", "Nice weather today."):
+            await memory._add_to_vector_store([{"role": "user", "content": text}], {}, {"user_id": "sam"}, infer=True)
+        assert self._shown(memory) == [[], ["User works at Volvo"]]
