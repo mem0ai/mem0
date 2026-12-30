@@ -56,6 +56,22 @@ def _build_filter_conditions(filters):
         return conditions, params
 
     for key, value in filters.items():
+        if key == "$and":
+            if not isinstance(value, list):
+                raise ValueError(f"$and filter value must be a list of filter dicts, got {type(value).__name__}")
+            and_groups = []
+            for and_filter in value:
+                if not isinstance(and_filter, dict):
+                    raise ValueError(f"$and filter items must be dicts, got {type(and_filter).__name__}")
+                sub_conds, sub_params = _build_filter_conditions(and_filter)
+                if sub_conds:
+                    group = sub_conds[0] if len(sub_conds) == 1 else "(" + " AND ".join(sub_conds) + ")"
+                    and_groups.append(group)
+                    params.extend(sub_params)
+            if and_groups:
+                conditions.append("(" + " AND ".join(and_groups) + ")")
+            continue
+
         if key == "$or":
             or_groups = []
             for or_filter in value:
