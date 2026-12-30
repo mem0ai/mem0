@@ -5,6 +5,10 @@ extraction. Otherwise the next ``add()`` re-sends the deleted content to the
 LLM inside the "Last k Messages" section, and the deleted fact can be
 extracted and saved again.
 
+Follow-up cases from the PR review: a fact restated in a later ``add()``
+(hash dedup path) and a row shared by two memories must not let a deleted
+fact come back either.
+
 All tests stub the LLM and the embedder and use a local path-mode Qdrant
 store, so they run offline with no API keys.
 """
@@ -95,23 +99,99 @@ def test_delete_removes_source_message_and_stops_resend(tmp_path):
     assert "48 Larkspur Lane" not in memory.prompts[-1]
 
 
-def test_message_shared_with_surviving_memory_is_kept(tmp_path):
-    """A row another memory still depends on is only dropped by the last owner."""
+def test_shared_row_dies_with_either_owner(tmp_path):
+    """A row that fed two memories must not outlive either of them.
+
+    Deleting one of two memories extracted from the same message removes the
+    shared row as well: its text contains the deleted fact and would
+    otherwise re-enter the next extraction prompt. The surviving memory
+    itself stays in the vector store.
+    """
     memory = _make_memory(Memory, tmp_path)
-    _stub_llm(memory, [[ADDRESS_MEMORY, "Hates the cold"]])
+    _stub_llm(memory, [[ADDRESS_MEMORY, "Hates the cold"], ["Nothing new"]])
 
     memory.add([{"role": "user", "content": ADDRESS}], user_id="alice")
     results = memory.get_all(filters={"user_id": "alice"})["results"]
     ids_by_text = {r["memory"]: r["id"] for r in results}
     assert set(ids_by_text) == {ADDRESS_MEMORY, "Hates the cold"}
 
-    # Deleting one of the two memories keeps the shared source row alive.
     memory.delete(ids_by_text["Hates the cold"])
-    assert _message_contents(memory) == [ADDRESS]
 
-    # Deleting the last owner removes it.
-    memory.delete(ids_by_text[ADDRESS_MEMORY])
+    # The shared source row is gone — it contains the deleted fact.
     assert _message_contents(memory) == []
+
+    # The surviving memory is still retrievable.
+    remaining = {r["memory"] for r in memory.get_all(filters={"user_id": "alice"})["results"]}
+    assert remaining == {ADDRESS_MEMORY}
+
+    # So the next extraction prompt cannot contain the deleted fact.
+    memory.add([{"role": "user", "content": "Hello again"}], user_id="alice")
+    assert "Hates the cold" not in memory.prompts[-1]
+
+
+def test_repeated_fact_does_not_resurrect_after_delete(tmp_path):
+    """PR review case: fact mentioned twice, then delete(), must stay gone.
+
+    The second ``add()`` restates a fact whose memory already exists, so hash
+    dedup drops it and the call returns before Phase 8 — the fix links the
+    restated row to the stored memory so delete() removes it too.
+    """
+    memory = _make_memory(Memory, tmp_path)
+    AGAIN = "Ship it to 48 Larkspur Lane please"
+    _stub_llm(memory, [[ADDRESS_MEMORY], [ADDRESS_MEMORY], ["Likes tea"]])
+
+    memory.add([{"role": "user", "content": ADDRESS}], user_id="dave")
+    assert memory.add([{"role": "user", "content": AGAIN}], user_id="dave")["results"] == []
+
+    ids_by_text = {r["memory"]: r["id"] for r in memory.get_all(filters={"user_id": "dave"})["results"]}
+    memory.delete(ids_by_text[ADDRESS_MEMORY])
+
+    # Both restating rows are gone from history.
+    assert all("Larkspur" not in c for c in _message_contents(memory))
+
+    memory.add([{"role": "user", "content": "I like tea"}], user_id="dave")
+    assert "48 Larkspur Lane" not in memory.prompts[-1]
+    final = {r["memory"] for r in memory.get_all(filters={"user_id": "dave"})["results"]}
+    assert final == {"Likes tea"}
+
+
+def test_repeated_fact_does_not_resurrect_after_delete_all(tmp_path):
+    """PR review case: fact mentioned twice, then delete_all(), must stay gone."""
+    memory = _make_memory(Memory, tmp_path)
+    AGAIN = "Ship it to 48 Larkspur Lane please"
+    _stub_llm(memory, [[ADDRESS_MEMORY], [ADDRESS_MEMORY], ["Likes tea"]])
+
+    memory.add([{"role": "user", "content": ADDRESS}], user_id="erin")
+    memory.add([{"role": "user", "content": AGAIN}], user_id="erin")
+    memory.delete_all(user_id="erin")
+
+    assert all("Larkspur" not in c for c in _message_contents(memory))
+
+    memory.add([{"role": "user", "content": "I like tea"}], user_id="erin")
+    assert "48 Larkspur Lane" not in memory.prompts[-1]
+    final = {r["memory"] for r in memory.get_all(filters={"user_id": "erin"})["results"]}
+    assert final == {"Likes tea"}
+
+
+@pytest.mark.asyncio
+async def test_async_repeated_fact_does_not_resurrect_after_delete(tmp_path):
+    """AsyncMemory must handle restated facts exactly like Memory."""
+    memory = _make_memory(AsyncMemory, tmp_path)
+    AGAIN = "Ship it to 48 Larkspur Lane please"
+    _stub_llm(memory, [[ADDRESS_MEMORY], [ADDRESS_MEMORY], ["Likes tea"]])
+
+    await memory.add([{"role": "user", "content": ADDRESS}], user_id="dave")
+    restated = await memory.add([{"role": "user", "content": AGAIN}], user_id="dave")
+    assert restated["results"] == []
+
+    results = (await memory.get_all(filters={"user_id": "dave"}))["results"]
+    ids_by_text = {r["memory"]: r["id"] for r in results}
+    await memory.delete(ids_by_text[ADDRESS_MEMORY])
+
+    await memory.add([{"role": "user", "content": "I like tea"}], user_id="dave")
+    assert "48 Larkspur Lane" not in memory.prompts[-1]
+    final = {r["memory"] for r in (await memory.get_all(filters={"user_id": "dave"}))["results"]}
+    assert final == {"Likes tea"}
 
 
 def test_later_memory_does_not_block_source_cleanup(tmp_path):

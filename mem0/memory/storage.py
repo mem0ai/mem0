@@ -212,11 +212,15 @@ class SQLiteManager:
                 raise
 
     def delete_messages_for_memory(self, memory_id: str) -> int:
-        """Remove message rows owned solely by this memory, then its links.
+        """Remove every message row that fed this memory, then stale links.
 
-        A row shared with another (still alive) memory is kept so the
-        surviving memory does not lose its source context. Returns the number
-        of message rows removed.
+        A row linked to this memory contains its (now deleted) text, so it
+        must not stay in history even when other memories extracted facts
+        from the same row — keeping it would let the next ``add()`` re-send
+        the deleted content to the LLM and resurrect the fact (issue #8455).
+        The surviving memories stay in the vector store and do not depend on
+        the raw row. Links left dangling by the delete are pruned. Returns the
+        number of message rows removed.
         """
         with self._lock:
             try:
@@ -227,17 +231,14 @@ class SQLiteManager:
                     DELETE FROM messages WHERE id IN (
                         SELECT mm.message_id FROM memory_messages mm
                         WHERE mm.memory_id = ?
-                          AND NOT EXISTS (
-                              SELECT 1 FROM memory_messages other
-                              WHERE other.message_id = mm.message_id
-                                AND other.memory_id != ?
-                          )
                     )
                 """,
-                    (memory_id, memory_id),
+                    (memory_id,),
                 )
                 deleted = cur.rowcount
-                cur.execute("DELETE FROM memory_messages WHERE memory_id = ?", (memory_id,))
+                # Rows removed above may still be referenced by links of other
+                # memories; prune those so the link table stays consistent.
+                cur.execute("DELETE FROM memory_messages WHERE message_id NOT IN (SELECT id FROM messages)")
                 self.connection.execute("COMMIT")
                 return deleted
             except Exception as e:
