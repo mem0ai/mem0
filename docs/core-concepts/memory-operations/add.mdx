@@ -39,7 +39,7 @@ Future searches rank the most relevant memories for the query.
 </Steps>
 
 <Warning>
-When you switch to `infer=False`, Mem0 stores your payload exactly as provided, so duplicates can land. Mixing both modes for the same fact can save it twice.
+With `infer=False`, Mem0 skips fact extraction. Adding the same content again with `infer=True` can create a duplicate.
 </Warning>
 
 You trigger this pipeline with a single `add` call: no manual orchestration needed.
@@ -181,7 +181,7 @@ const expiring = memory.add(messages, {
 </CodeGroup>
 
 <Tip>
-  Use `infer=False` only when you need to store raw transcripts. Most workflows benefit from Mem0 extracting structured memories automatically.
+  In the OSS Python SDK, `Memory` and `AsyncMemory` skip messages with the `system` role when you pass `infer=False`. For example, sending a system prompt, a user question, and an assistant reply stores two separate memories, one for the question and one for the reply. Keep the original messages separately if you need a complete transcript.
 </Tip>
 
 <Warning>
