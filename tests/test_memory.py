@@ -170,6 +170,27 @@ async def test_async_memory_reset_clears_messages_table(mock_llm_factory, mock_v
     assert hist_count == 0, "history must be empty after AsyncMemory.reset()"
 
 
+@pytest.mark.asyncio
+@patch('mem0.utils.factory.EmbedderFactory.create')
+@patch('mem0.utils.factory.VectorStoreFactory.create')
+@patch('mem0.utils.factory.LlmFactory.create')
+async def test_async_add_rejects_non_dict_items_in_messages_list(mock_llm_factory, mock_vector_factory, mock_embedder_factory, tmp_path):
+    """Regression: a list containing a non-dict item must raise ValidationError, not a bare AttributeError."""
+    mock_embedder_factory.return_value = MagicMock()
+    mock_vector_factory.return_value = MagicMock()
+    mock_llm_factory.return_value = MagicMock()
+
+    from mem0 import AsyncMemory
+    from mem0.exceptions import ValidationError
+
+    config = MemoryConfig()
+    config.history_db_path = str(tmp_path / "test_add_items.db")
+    memory = AsyncMemory(config)
+
+    with pytest.raises(ValidationError):
+        await memory.add(messages=["hello"], user_id="test_user")
+
+
 @patch('mem0.utils.factory.EmbedderFactory.create')
 @patch('mem0.utils.factory.VectorStoreFactory.create')
 @patch('mem0.utils.factory.LlmFactory.create')
