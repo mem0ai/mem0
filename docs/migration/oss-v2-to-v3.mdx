@@ -48,7 +48,7 @@ These changes produce a **+20 point improvement on LoCoMo** (71.4 → 91.6) and 
 |---|---|---|---|
 | Search parameter | `search(query, { limit: 10 })` | `search(query, { topK: 10 })` | Rename `limit` → `topK` |
 | `topK` default | `100` | `20` | Pass `topK: 100` explicitly to restore |
-| `search()` / `getAll()` entity IDs | Top-level options (`userId: "..."`) | Inside `filters` object | `m.search("q", { filters: { userId: "..." } })` |
+| `search()` / `getAll()` entity IDs | Top-level options (`userId: "..."`) | Inside `filters` object | `m.search("q", { filters: { user_id: "..." } })` |
 | `threshold` validation | Any number | Must be in `[0, 1]` | Out-of-range values now throw |
 | Entity ID validation | Any string | Trimmed; empty / whitespace-only rejected | Pass non-empty identifiers without internal spaces |
 | `messages` in `add()` | Could be `null` / `undefined` | Required: throws on null/undefined | Always pass a string or array |
@@ -201,7 +201,7 @@ pip install fastembed
 
     // After: entity IDs go inside `filters` (matches Platform API)
     const results = await m.search("what meetings did I attend?", {
-      filters: { userId: "alice" },   // [REMOVED top-level option, use filters]
+      filters: { user_id: "alice" },  // [REMOVED top-level option, use filters]
       topK: 20                        // [OK] Renamed from 'limit'
     });
     ```
@@ -467,7 +467,7 @@ The `limit` parameter has been renamed to `topK` in the TypeScript OSS:
 const results = await m.search("query", { userId: "alice", limit: 20 });
 
 // After
-const results = await m.search("query", { filters: { userId: "alice" }, topK: 20 });
+const results = await m.search("query", { filters: { user_id: "alice" }, topK: 20 });
 ```
 
 ### TypeScript Client: snake_case params no longer work

@@ -79,7 +79,7 @@ const memory = new Memory({
 });
 
 const results = await memory.search("What books does the user like?", {
-  filters: { userId: "charlie" },
+  filters: { user_id: "charlie" },
   rerank: true,
 });
 ```

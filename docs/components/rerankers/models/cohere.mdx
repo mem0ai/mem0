@@ -76,7 +76,7 @@ const memory = new Memory({
 });
 
 const results = await memory.search("What is the user's profession?", {
-  filters: { userId: "bob" },
+  filters: { user_id: "bob" },
   rerank: true,
 });
 ```
