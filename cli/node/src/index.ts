@@ -168,7 +168,7 @@ program
 	)
 	.usage("<command> [options]")
 	.helpOption("--help", "Show this message and exit.")
-	.addHelpCommand(false)
+	.helpCommand(false)
 	.configureHelp({ formatHelp: richFormatHelp });
 
 // ── Telemetry hook ───────────────────────────────────────────────────────
@@ -282,7 +282,7 @@ program
 const agentRush = program
 	.command("agent-rush")
 	.description("AGENTRUSH game commands.")
-	.addHelpCommand(false)
+	.helpCommand(false)
 	.configureHelp({ formatHelp: richFormatHelp });
 
 agentRush
@@ -669,7 +669,7 @@ program
 const configCmd = program
 	.command("config")
 	.description("Manage mem0 configuration.")
-	.addHelpCommand(false);
+	.helpCommand(false);
 
 configCmd
 	.command("show")
@@ -717,7 +717,7 @@ configCmd
 const entityCmd = program
 	.command("entity")
 	.description("Manage entities.")
-	.addHelpCommand(false)
+	.helpCommand(false)
 	.configureHelp({ formatHelp: richFormatHelp });
 
 entityCmd
@@ -767,7 +767,7 @@ entityCmd
 const eventCmd = program
 	.command("event")
 	.description("Inspect background processing events.")
-	.addHelpCommand(false)
+	.helpCommand(false)
 	.configureHelp({ formatHelp: richFormatHelp });
 
 eventCmd
