@@ -5,12 +5,14 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 import warnings
 from copy import deepcopy
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Optional
+from weakref import WeakValueDictionary
 
 from pydantic import ValidationError
 
@@ -22,8 +24,9 @@ from mem0.configs.prompts import (
     PROCEDURAL_MEMORY_SYSTEM_PROMPT,
     generate_additive_extraction_prompt,
 )
-from mem0.exceptions import LLMError, VectorStoreError
+from mem0.exceptions import LLMError
 from mem0.exceptions import ValidationError as Mem0ValidationError
+from mem0.exceptions import VectorStoreError
 from mem0.memory.base import MemoryBase
 from mem0.memory.notices import (
     PERFORMANCE_SLOW_QUERY_THRESHOLD_SECONDS,
@@ -486,6 +489,8 @@ class _AsyncOSSProject:
 
 class Memory(MemoryBase):
     def __init__(self, config: MemoryConfig = MemoryConfig()):
+        self._update_locks = WeakValueDictionary()
+        self._update_locks_guard = threading.Lock()
         self.config = config
 
         self.embedding_model = EmbedderFactory.create(
@@ -2050,6 +2055,17 @@ class Memory(MemoryBase):
         return result
 
     def _update_memory(self, memory_id, data, existing_embeddings, metadata=None):
+        # Keep the read, merged write, history, and entity maintenance ordered
+        # for each memory on this instance. Idle IDs do not retain locks.
+        with self._update_locks_guard:
+            lock = self._update_locks.get(memory_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._update_locks[memory_id] = lock
+        with lock:
+            return self._update_memory_locked(memory_id, data, existing_embeddings, metadata)
+
+    def _update_memory_locked(self, memory_id, data, existing_embeddings, metadata=None):
         logger.info(f"Updating memory with {data=}")
 
         try:
@@ -2194,6 +2210,7 @@ class Memory(MemoryBase):
 
 class AsyncMemory(MemoryBase):
     def __init__(self, config: MemoryConfig = MemoryConfig()):
+        self._update_locks = WeakValueDictionary()
         self.config = config
 
         self.embedding_model = EmbedderFactory.create(
@@ -3770,6 +3787,32 @@ class AsyncMemory(MemoryBase):
         return result
 
     async def _update_memory(self, memory_id, data, existing_embeddings, metadata=None):
+        # No await between lookup and creation: tasks on this loop share a lock.
+        lock = self._update_locks.get(memory_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._update_locks[memory_id] = lock
+        async with lock:
+            operation = asyncio.create_task(
+                self._update_memory_locked(memory_id, data, existing_embeddings, metadata)
+            )
+            try:
+                return await asyncio.shield(operation)
+            except asyncio.CancelledError:
+                # to_thread writes keep running after cancellation. Drain the
+                # operation before releasing the lock, even on repeated cancel.
+                while not operation.done():
+                    try:
+                        await asyncio.shield(operation)
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception:
+                        break
+                if not operation.cancelled():
+                    operation.exception()
+                raise
+
+    async def _update_memory_locked(self, memory_id, data, existing_embeddings, metadata=None):
         logger.info(f"Updating memory with {data=}")
 
         try:
