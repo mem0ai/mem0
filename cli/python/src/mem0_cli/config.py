@@ -12,6 +12,10 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
+import tempfile
+import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -78,6 +82,49 @@ SHORT_KEY_ALIASES: dict[str, str] = {
 }
 
 
+def _recover_from_corrupt_config(exc: Exception) -> dict[str, Any]:
+    """Quarantine an unreadable config.json and continue with defaults.
+
+    A crash or concurrent writer can leave config.json truncated. Without
+    this, every CLI command dies with a raw traceback until the user fixes
+    the file by hand. The corrupt file is preserved as config.json.corrupt-<ts>
+    so nothing is silently lost.
+    """
+    backup = CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.corrupt-{int(time.time())}")
+    try:
+        os.replace(CONFIG_FILE, backup)
+    except OSError:
+        backup = None
+    detail = f"; moved to {backup}" if backup else ""
+    print(
+        f"Warning: {CONFIG_FILE} is invalid ({exc.__class__.__name__}: {exc}){detail}. "
+        "Continuing with default settings; re-run `mem0 init` to restore your configuration.",
+        file=sys.stderr,
+    )
+    return {}
+
+
+def atomic_write_json(path: Path, data: dict[str, Any], indent: int | None = None) -> None:
+    """Write JSON to *path* atomically.
+
+    Dumps to a temp file in the same directory, then ``os.replace``s it over the
+    target. A crash or concurrent reader mid-write therefore never observes a
+    truncated file: readers see either the previous contents or the complete
+    new ones. The temp file is cleaned up if the dump fails.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f, indent=indent)
+        os.chmod(tmp_name, stat.S_IRUSR | stat.S_IWUSR)  # 0600
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+
+
 def ensure_config_dir() -> Path:
     """Create ~/.mem0 directory with secure permissions if it doesn't exist."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -90,8 +137,11 @@ def load_config() -> Mem0Config:
     config = Mem0Config()
 
     if CONFIG_FILE.exists():
-        with open(CONFIG_FILE) as f:
-            data = json.load(f)
+        try:
+            with open(CONFIG_FILE) as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            data = _recover_from_corrupt_config(exc)
 
         config.version = data.get("version", CONFIG_VERSION)
 
@@ -174,10 +224,7 @@ def save_config(config: Mem0Config) -> None:
         },
     }
 
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(data, f, indent=2)
-
-    os.chmod(CONFIG_FILE, stat.S_IRUSR | stat.S_IWUSR)  # 0600
+    atomic_write_json(CONFIG_FILE, data, indent=2)
 
     # Propagate the active api_key to ecosystem touchpoints (Claude Code
     # plugin env injection, shell rc exports). Idempotent — only updates
