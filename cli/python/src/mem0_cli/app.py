@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import json as _json
 import os
 import stat as _stat_mod
@@ -97,6 +98,15 @@ def _event_callback(ctx: typer.Context) -> None:
 # ── Helpers ───────────────────────────────────────────────────────────────
 
 
+def _config_without_overrides(config, overrides: dict[str, str]):
+    """Shallow-copy config with per-invocation overrides rolled back to their on-disk values."""
+    persisted = copy.copy(config)
+    persisted.platform = copy.copy(config.platform)
+    for attr, original in overrides.items():
+        setattr(persisted.platform, attr, original)
+    return persisted
+
+
 def _get_backend_and_config(
     api_key: str | None = None,
     base_url: str | None = None,
@@ -114,9 +124,18 @@ def _get_backend_and_config(
 
     config = load_config()
 
-    if api_key:
+    # CLI/env-provided --api-key and --base-url are per-invocation overrides.
+    # They must never be persisted: the email-refresh path below calls
+    # save_config(), which writes the whole config AND propagates
+    # platform.api_key to ~/.claude/settings.json and shell rc files via
+    # plugin_sync — a throwaway key would replace the stored one everywhere.
+    # Track the on-disk originals and restore them before saving.
+    overrides: dict[str, str] = {}
+    if api_key and api_key != config.platform.api_key:
+        overrides["api_key"] = config.platform.api_key
         config.platform.api_key = api_key
-    if base_url:
+    if base_url and base_url != config.platform.base_url:
+        overrides["base_url"] = config.platform.base_url
         config.platform.base_url = base_url
 
     if not config.platform.api_key:
@@ -138,7 +157,7 @@ def _get_backend_and_config(
             if config.platform.user_email != email:
                 config.platform.user_email = email
                 with contextlib.suppress(Exception):
-                    save_config(config)
+                    save_config(_config_without_overrides(config, overrides))
     except AuthError:
         print_error(
             err_console,
