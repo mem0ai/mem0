@@ -12,7 +12,6 @@ description: >
   CLI usage (use skill:mem0-cli), or Vercel AI SDK (use skill:mem0-vercel-ai-sdk).
   After success, invoke skill:mem0-test-integration to verify in the same
   workspace (loose coupling).
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "0.1.1"

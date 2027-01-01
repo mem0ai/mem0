@@ -63,7 +63,6 @@ After installing, just ask Claude:
 skills/mem0-vercel-ai-sdk/
 ├── SKILL.md                          # Skill definition and instructions
 ├── README.md                         # This file
-├── LICENSE                           # Apache-2.0
 └── references/                       # Documentation (loaded on demand)
     ├── provider-api.md               # createMem0, Mem0Provider, types, config
     ├── memory-utilities.md           # addMemories, retrieveMemories, getMemories, searchMemories
@@ -81,7 +80,3 @@ skills/mem0-vercel-ai-sdk/
 ## Skill Graph
 
 This skill is part of the Mem0 skill graph. The three Mem0 skills (mem0, mem0-cli, mem0-vercel-ai-sdk) each cover a different interface to the same Mem0 Platform API.
-
-## License
-
-Apache-2.0

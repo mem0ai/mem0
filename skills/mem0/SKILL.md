@@ -12,7 +12,6 @@ description: >
   DO NOT TRIGGER when: user asks about CLI commands, terminal usage, or shell
   scripts (use mem0-cli), or Vercel AI SDK / @mem0/vercel-ai-provider / createMem0
   (use mem0-vercel-ai-sdk).
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "3.1.0"

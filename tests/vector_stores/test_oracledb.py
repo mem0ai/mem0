@@ -1,4 +1,3 @@
-# Copyright (c) 2026, Oracle and/or its affiliates.
 import array
 import os
 import uuid

@@ -62,7 +62,6 @@ After installing, just ask Claude:
 skills/mem0/
 ├── SKILL.md                    # Skill definition and instructions
 ├── README.md                   # This file
-├── LICENSE                     # Apache-2.0
 ├── client/                     # Language-specific SDK references (Platform + OSS)
 │   ├── python.md               # Python SDK (MemoryClient + Memory OSS)
 │   ├── node.md                 # TypeScript SDK (MemoryClient + Memory OSS)
@@ -85,7 +84,3 @@ skills/mem0/
 - [Mem0 Documentation](https://docs.mem0.ai)
 - [Mem0 GitHub](https://github.com/mem0ai/mem0)
 - [API Reference](https://docs.mem0.ai/api-reference)
-
-## License
-
-Apache-2.0

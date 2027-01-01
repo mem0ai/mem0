@@ -337,7 +337,3 @@ For a pre-release, use a beta version like `0.2.1b1` and check the **pre-release
 ## Documentation
 
 Full documentation is available at [docs.mem0.ai/platform/cli](https://docs.mem0.ai/platform/cli).
-
-## License
-
-Apache-2.0

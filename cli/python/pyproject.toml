@@ -7,7 +7,6 @@ name = "mem0-cli"
 version = "0.2.13"
 description = "The official CLI for mem0 — the memory layer for AI agents"
 readme = "README.md"
-license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [
     { name = "mem0.ai", email = "founders@mem0.ai" },
@@ -17,7 +16,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

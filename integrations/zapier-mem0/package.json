@@ -19,7 +19,6 @@
     "url": "https://github.com/mem0ai/mem0",
     "directory": "integrations/zapier-mem0"
   },
-  "license": "Apache-2.0",
   "main": "index.js",
   "scripts": {
     "build": "tsc",
@@ -36,8 +35,7 @@
   "files": [
     "dist",
     "src",
-    "README.md",
-    "LICENSE"
+    "README.md"
   ],
   "jest": {
     "testEnvironment": "node",

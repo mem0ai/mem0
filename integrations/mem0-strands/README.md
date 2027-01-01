@@ -97,7 +97,3 @@ pip install hatch
 hatch run test        # pytest (no live server required — mocked client)
 hatch run prepare     # format + lint + typecheck + test
 ```
-
-## License
-
-[Apache-2.0](LICENSE). Mem0 is a trademark of its respective owner. Strands Agents is a project of its respective authors.

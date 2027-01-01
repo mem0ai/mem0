@@ -140,7 +140,3 @@ pnpm run typecheck    # Type check
 pnpm run test         # Run tests
 pnpm run build        # Build (ESM + declarations)
 ```
-
-## License
-
-[Apache-2.0](LICENSE)

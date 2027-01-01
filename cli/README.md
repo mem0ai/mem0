@@ -129,7 +129,3 @@ Control how results are displayed with `--output`:
 ## Documentation
 
 Full documentation is available at [docs.mem0.ai/platform/cli](https://docs.mem0.ai/platform/cli).
-
-## License
-
-Apache-2.0

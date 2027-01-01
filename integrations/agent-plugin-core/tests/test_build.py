@@ -66,7 +66,7 @@ def test_portable_bundle_is_conformant_and_self_contained(tmp_path: Path) -> Non
     for skill in (root / "skills").glob("*/SKILL.md"):
         frontmatter = skill.read_text(encoding="utf-8").split("---", 2)[1]
         keys = {line.split(":", 1)[0] for line in frontmatter.splitlines() if ":" in line}
-        assert keys <= {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+        assert keys <= {"name", "description", "compatibility", "metadata", "allowed-tools"}
     assert not any(path.is_symlink() for path in root.rglob("*"))
 
 

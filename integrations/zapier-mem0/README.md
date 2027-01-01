@@ -35,7 +35,3 @@ MEM0_API_KEY=m0-... pnpm test   # unit + live E2E against api.mem0.ai
 This app sends no telemetry of its own. Its API requests carry `source: "ZAPIER"` so Mem0 can see aggregate usage of the integration.
 
 To deploy (maintainers): `pnpm build && zapier push`.
-
-## License
-
-MIT

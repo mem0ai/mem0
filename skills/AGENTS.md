@@ -28,7 +28,6 @@ Claude Code skill definitions published from this repo. Agents fetch them by raw
 skills/<name>/
 ├── SKILL.md          entry point, always loaded when the skill triggers
 ├── README.md         human-facing, GitHub renders this
-├── LICENSE           Apache-2.0
 ├── references/       loaded on demand, one file per topic
 ├── client/           optional, per-runtime call patterns
 └── scripts/          optional executables
@@ -84,7 +83,6 @@ description: >
   What it does, then TRIGGER when: ... then DO NOT TRIGGER when: ...
   The trigger conditions are what routing depends on. Be specific and
   name the sibling skill to use instead.
-license: Apache-2.0
 metadata:
   author: mem0ai
   version: "0.1.0"

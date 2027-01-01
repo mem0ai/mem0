@@ -73,7 +73,3 @@ curl -X POST https://api.anthropic.com/v1/skills \
 - [Mem0 Documentation](https://docs.mem0.ai)
 - [OSS → Platform migration guide](https://docs.mem0.ai/migration/oss-to-platform)
 - [Platform vs OSS comparison](https://docs.mem0.ai/platform/platform-vs-oss)
-
-## License
-
-Apache-2.0
