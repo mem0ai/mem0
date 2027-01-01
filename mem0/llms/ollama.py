@@ -9,7 +9,7 @@ except ImportError:
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.configs.llms.ollama import OllamaConfig
 from mem0.llms.base import LLMBase
-from mem0.memory.utils import extract_json
+from mem0.memory.utils import extract_json, get_attr_or_key, recover_json_from_reasoning
 
 
 class OllamaLLM(LLMBase):
@@ -40,7 +40,7 @@ class OllamaLLM(LLMBase):
 
         self.client = Client(host=self.config.ollama_base_url)
 
-    def _parse_response(self, response, tools):
+    def _parse_response(self, response, tools, response_format=None):
         """
         Process the response based on whether tools are used or not.
 
@@ -51,11 +51,11 @@ class OllamaLLM(LLMBase):
         Returns:
             str or dict: The processed response.
         """
-        # Get the content from response
-        if isinstance(response, dict):
-            content = response["message"]["content"]
-        else:
-            content = response.message.content
+        message = get_attr_or_key(response, "message")
+        content = get_attr_or_key(message, "content")
+
+        # Ollama's native reasoning field is ``thinking``.
+        content = recover_json_from_reasoning(content, message, response_format, fields=("thinking",))
 
         if tools:
             processed_response = {
@@ -63,10 +63,7 @@ class OllamaLLM(LLMBase):
                 "tool_calls": [],
             }
 
-            if isinstance(response, dict):
-                raw_calls = response.get("message", {}).get("tool_calls") or []
-            else:
-                raw_calls = getattr(response.message, "tool_calls", None) or []
+            raw_calls = get_attr_or_key(message, "tool_calls") or []
 
             for tool_call in raw_calls:
                 if isinstance(tool_call, dict):
@@ -141,4 +138,4 @@ class OllamaLLM(LLMBase):
             params["tools"] = tools
 
         response = self.client.chat(**params)
-        return self._parse_response(response, tools)
+        return self._parse_response(response, tools, response_format)
