@@ -193,6 +193,8 @@ def _git(cwd: str, *args: str) -> str:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=0.5,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -278,7 +280,7 @@ def resolve_search_scope(scope: str | None) -> str:
 def _legacy_project_map(cwd: str, root: str, raw_remote: str) -> str:
     """Return the project name used by the previous Claude Code plugin."""
     try:
-        data = json.loads((Path.home() / ".mem0" / "project_map.json").read_text())
+        data = json.loads((Path.home() / ".mem0" / "project_map.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return ""
     if not isinstance(data, dict):
