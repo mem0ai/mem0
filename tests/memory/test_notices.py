@@ -1450,6 +1450,23 @@ def test_scale_threshold_provider_count_helpers_are_safe():
     assert notices._extract_count({"count": -1}) is None
 
 
+def test_extract_count_probes_model_dump_once_for_non_dict_results():
+    class SelfDumping:
+        calls = 0
+
+        def model_dump(self):
+            type(self).calls += 1
+            return self
+
+    class DictDumping:
+        def model_dump(self):
+            return {"points_count": 12}
+
+    assert notices._extract_count(SelfDumping()) is None
+    assert SelfDumping.calls == 1
+    assert notices._extract_count(DictDumping()) == 12
+
+
 def test_scale_threshold_props_do_not_include_raw_user_inputs(notice_harness):
     _, telemetry = notice_harness
     configure_flag(telemetry, "displayed", scale_payload(top_k_copy="safe copy {top_k}"))
