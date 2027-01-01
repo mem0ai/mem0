@@ -109,6 +109,16 @@ def _reject_blank_entity_ids(params: Dict[str, Any]) -> None:
             )
 
 
+def _require_entity_id(method: str, params: Dict[str, Any]) -> None:
+    """Raise when no entity ID is supplied, which the API treats as matching every memory."""
+    if not any(params.get(name) is not None for name in ENTITY_PARAMS):
+        raise ValueError(
+            f"{method}() requires at least one entity ID (user_id, agent_id, app_id or run_id): "
+            f"omitting all of them would match every memory in the project. "
+            f"To delete everything on purpose, pass '*' explicitly."
+        )
+
+
 def _maybe_alias_anon_to_email(user_email):
     """Fire $identify per prior anon ID so PostHog merges them into email.
 
@@ -570,11 +580,12 @@ class MemoryClient:
             MemoryQuotaExceededError: If memory quota is exceeded.
             NetworkError: If network connectivity issues occur.
             MemoryNotFoundError: If the memory doesn't exist (for updates/deletes).
-            ValueError: If filters is passed or an entity ID is empty or whitespace-only.
+            ValueError: If filters is passed, no entity ID is provided, or an entity ID is empty or whitespace-only.
         """
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
         _reject_filters("delete_all", kwargs)
         _reject_blank_entity_ids(kwargs)
+        _require_entity_id("delete_all", kwargs)
         params = self._prepare_params(kwargs)
         response = self.client.delete("/v1/memories/", params=params)
         response.raise_for_status()
@@ -1657,11 +1668,12 @@ class AsyncMemoryClient:
             MemoryQuotaExceededError: If memory quota is exceeded.
             NetworkError: If network connectivity issues occur.
             MemoryNotFoundError: If the memory doesn't exist (for updates/deletes).
-            ValueError: If filters is passed or an entity ID is empty or whitespace-only.
+            ValueError: If filters is passed, no entity ID is provided, or an entity ID is empty or whitespace-only.
         """
         kwargs = {**(options.model_dump(exclude_unset=True) if options else {}), **kwargs}
         _reject_filters("delete_all", kwargs)
         _reject_blank_entity_ids(kwargs)
+        _require_entity_id("delete_all", kwargs)
         params = self._prepare_params(kwargs)
         response = await self.async_client.delete("/v1/memories/", params=params)
         response.raise_for_status()
