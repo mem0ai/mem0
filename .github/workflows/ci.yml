@@ -91,18 +91,11 @@ jobs:
       - name: Install Hatch
         if: needs.check_changes.outputs.mem0_changed == 'true'
         run: pip install hatch
-      - name: Load cached venv
-        if: needs.check_changes.outputs.mem0_changed == 'true'
-        id: cached-hatch-dependencies
-        uses: actions/cache@v3
-        with:
-          path: .venv
-          key: venv-mem0-${{ runner.os }}-${{ hashFiles('**/pyproject.toml') }}
       - name: Install GEOS Libraries
         if: needs.check_changes.outputs.mem0_changed == 'true'
         run: sudo apt-get update && sudo apt-get install -y libgeos-dev
       - name: Install dependencies
-        if: needs.check_changes.outputs.mem0_changed == 'true' && steps.cached-hatch-dependencies.outputs.cache-hit != 'true'
+        if: needs.check_changes.outputs.mem0_changed == 'true'
         run: |
           pip install --upgrade pip
           pip install -e ".[test,graph,vector_stores,llms,extras]"
