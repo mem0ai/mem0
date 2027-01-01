@@ -868,7 +868,16 @@ class Memory(MemoryBase):
         else:
             messages = parse_vision_messages(messages)
 
-        vector_store_result = self._add_to_vector_store(messages, processed_metadata, effective_filters, infer, prompt=prompt)
+        warnings = []
+
+
+        vector_store_result = self._add_to_vector_store(
+
+
+            messages, processed_metadata, effective_filters, infer, prompt=prompt, warnings_out=warnings
+
+
+        )
         scale_threshold_notice = detect_scale_threshold_from_add_result(self, vector_store_result)
         if temporal_usage_notice:
             display_temporal_usage_notice(self, "sync", "add", *temporal_usage_notice)
@@ -876,9 +885,12 @@ class Memory(MemoryBase):
             display_scale_threshold_notice(self, "sync", "add", *scale_threshold_notice)
         else:
             display_first_run_notice(self, "sync", "add")
-        return {"results": vector_store_result}
+        response = {"results": vector_store_result}
+        if warnings:
+            response["warnings"] = warnings
+        return response
 
-    def _add_to_vector_store(self, messages, metadata, filters, infer, prompt=None):
+    def _add_to_vector_store(self, messages, metadata, filters, infer, prompt=None, warnings_out=None):
         if not infer:
             returned_memories = []
             for message_dict in messages:
@@ -1199,9 +1211,13 @@ class Memory(MemoryBase):
                                 payloads=to_insert_payloads,
                             )
                         except Exception as e:
-                            logger.warning(f"Batch entity insert failed: {e}")
+                            logger.error(f"Batch entity insert failed: {e}")
+                            if warnings_out is not None:
+                                warnings_out.append(f"entity_linking_failed: {e}")
         except Exception as e:
-            logger.warning(f"Batch entity linking failed: {e}")
+            logger.error(f"Batch entity linking failed: {e}")
+            if warnings_out is not None:
+                warnings_out.append(f"entity_linking_failed: {e}")
 
         # Phase 8: Save messages + return
         self.db.save_messages(messages, session_scope)
@@ -2545,7 +2561,16 @@ class AsyncMemory(MemoryBase):
         else:
             messages = parse_vision_messages(messages)
 
-        vector_store_result = await self._add_to_vector_store(messages, processed_metadata, effective_filters, infer, prompt=prompt)
+        warnings = []
+
+
+        vector_store_result = await self._add_to_vector_store(
+
+
+            messages, processed_metadata, effective_filters, infer, prompt=prompt, warnings_out=warnings
+
+
+        )
         scale_threshold_notice = await asyncio.to_thread(detect_scale_threshold_from_add_result, self, vector_store_result)
         if temporal_usage_notice:
             await display_temporal_usage_notice_async(self, "async", "add", *temporal_usage_notice)
@@ -2553,7 +2578,10 @@ class AsyncMemory(MemoryBase):
             await display_scale_threshold_notice_async(self, "async", "add", *scale_threshold_notice)
         else:
             await display_first_run_notice_async(self, "async", "add")
-        return {"results": vector_store_result}
+        response = {"results": vector_store_result}
+        if warnings:
+            response["warnings"] = warnings
+        return response
 
     async def _add_to_vector_store(
         self,
@@ -2562,6 +2590,7 @@ class AsyncMemory(MemoryBase):
         effective_filters: dict,
         infer: bool,
         prompt: Optional[str] = None,
+        warnings_out: Optional[List[str]] = None,
     ):
         if not infer:
             returned_memories = []
@@ -2882,9 +2911,13 @@ class AsyncMemory(MemoryBase):
                                 payloads=to_insert_payloads,
                             )
                         except Exception as e:
-                            logger.warning(f"Batch entity insert failed (async): {e}")
+                            logger.error(f"Batch entity insert failed (async): {e}")
+                            if warnings_out is not None:
+                                warnings_out.append(f"entity_linking_failed: {e}")
         except Exception as e:
-            logger.warning(f"Batch entity linking failed (async): {e}")
+            logger.error(f"Batch entity linking failed (async): {e}")
+            if warnings_out is not None:
+                warnings_out.append(f"entity_linking_failed: {e}")
 
         # Phase 8: Save messages + return
         await asyncio.to_thread(self.db.save_messages, messages, session_scope)
