@@ -4,7 +4,54 @@ from mem0.configs.llms.anthropic import AnthropicConfig
 from mem0.configs.llms.aws_bedrock import AWSBedrockConfig
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.configs.llms.openai import OpenAIConfig
-from mem0.utils.factory import LlmFactory
+from mem0.utils.factory import LlmFactory, RerankerFactory
+from mem0.configs.rerankers.base import BaseRerankerConfig
+
+
+def _capture_reranker_config(provider_name, config, **kwargs):
+    """Build a reranker via the factory and return the config it got."""
+    captured = {}
+
+    def fake_reranker_class(built_config):
+        captured["config"] = built_config
+        return Mock()
+
+    with patch("mem0.utils.factory.load_class", return_value=fake_reranker_class):
+        RerankerFactory.create(provider_name, config, **kwargs)
+
+    return captured["config"]
+
+
+def test_reranker_dict_config_kwargs_override_without_typeerror():
+    # Overlapping keys must merge with kwargs winning, not raise TypeError.
+    built = _capture_reranker_config("cohere", {"top_k": 5, "model": "old"}, top_k=2)
+
+    assert built.top_k == 2
+    assert built.model == "old"
+
+
+def test_reranker_kwargs_added_to_dict_config():
+    built = _capture_reranker_config("cohere", {"top_k": 5}, model="rerank-v3")
+
+    assert built.top_k == 5
+    assert built.model == "rerank-v3"
+
+
+def test_reranker_config_object_kwargs_override():
+    base = BaseRerankerConfig(top_k=5, model="old")
+
+    built = _capture_reranker_config("cohere", base, top_k=2)
+
+    assert built.top_k == 2
+    assert built.model == "old"
+
+
+def test_reranker_dict_config_not_mutated_by_kwargs():
+    config = {"top_k": 5}
+
+    _capture_reranker_config("cohere", config, top_k=2)
+
+    assert config == {"top_k": 5}
 
 
 def _capture_config(provider_name, config):
