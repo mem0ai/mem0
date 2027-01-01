@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from contextlib import contextmanager
 from typing import Any, List, Optional
@@ -364,7 +365,13 @@ class PGVector(VectorStoreBase):
             )
 
             results = cur.fetchall()
-        return [OutputData(id=str(r[0]), score=max(0.0, 1.0 - float(r[1])), payload=r[2]) for r in results]
+        output = []
+        for row in results:
+            score = 1.0 - float(row[1])
+            if math.isnan(score):
+                score = 0.0
+            output.append(OutputData(id=str(row[0]), score=score, payload=row[2]))
+        return output
 
     def keyword_search(self, query, top_k=5, filters=None):
         """
