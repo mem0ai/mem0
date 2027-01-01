@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import { createHash } from "crypto";
+import fs from "fs";
 import {
   MemoryConfig,
   MemoryConfigSchema,
@@ -328,27 +329,47 @@ export class Memory {
     }
   }
 
+  private _getEntityStoreConfig(): VectorStoreConfig {
+    const entityProvider = this.config.vectorStore.provider;
+    const entityCollectionName = `${this.collectionName}_entities`;
+    const entityConfig: VectorStoreConfig = {
+      ...this.config.vectorStore.config,
+      collectionName: entityCollectionName,
+    };
+    // For file-based stores (memory/SQLite), always use a separate DB for entities
+    if (entityProvider === "memory") {
+      const basePath = entityConfig.dbPath || getDefaultVectorStoreDbPath();
+      entityConfig.dbPath = basePath.replace(/\.db$/, "_entities.db");
+    }
+    if (entityProvider === "databricks") {
+      entityConfig.tableName = entityConfig.tableName
+        ? `${entityConfig.tableName}_entities`
+        : entityCollectionName;
+    }
+    return entityConfig;
+  }
+
+  private _entityStoreExists(): boolean {
+    if (this.config.vectorStore.provider !== "memory") return false;
+    const basePath =
+      this.config.vectorStore.config.dbPath || getDefaultVectorStoreDbPath();
+    const dbPath = this._getEntityStoreConfig().dbPath;
+    if (
+      !dbPath ||
+      dbPath === basePath ||
+      dbPath === ":memory:" ||
+      dbPath.startsWith("file:")
+    ) {
+      return false;
+    }
+    return fs.existsSync(dbPath);
+  }
+
   private async getEntityStore(): Promise<VectorStore> {
     if (!this._entityStore) {
-      const entityProvider = this.config.vectorStore.provider;
-      const entityCollectionName = `${this.collectionName}_entities`;
-      const entityConfig: VectorStoreConfig = {
-        ...this.config.vectorStore.config,
-        collectionName: entityCollectionName,
-      };
-      // For file-based stores (memory/SQLite), always use a separate DB for entities
-      if (entityProvider === "memory") {
-        const basePath = entityConfig.dbPath || getDefaultVectorStoreDbPath();
-        entityConfig.dbPath = basePath.replace(/\.db$/, "_entities.db");
-      }
-      if (entityProvider === "databricks") {
-        entityConfig.tableName = entityConfig.tableName
-          ? `${entityConfig.tableName}_entities`
-          : entityCollectionName;
-      }
       this._entityStore = VectorStoreFactory.create(
-        entityProvider,
-        entityConfig,
+        this.config.vectorStore.provider,
+        this._getEntityStoreConfig(),
       );
       await this._entityStore.initialize();
     }
@@ -1845,6 +1866,12 @@ export class Memory {
       console.warn(
         "Memory.reset(): Skipping vector store collection deletion as 'langchain' provider is used. Underlying Langchain vector store data is not cleared by this operation.",
       );
+    }
+
+    if (!this._entityStore && this._entityStoreExists()) {
+      try {
+        await this.getEntityStore();
+      } catch {}
     }
 
     if (this._entityStore) {

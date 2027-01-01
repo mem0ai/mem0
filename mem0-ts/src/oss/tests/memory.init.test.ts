@@ -3,6 +3,9 @@
  * Mocks LLM/Embedder at module level. No API keys needed.
  */
 /// <reference types="jest" />
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MongoDB } from "../src/vector_stores/mongodb";
 import { Memory } from "../src/memory";
 import type { MemoryConfig, SearchResult } from "../src/types";
@@ -131,6 +134,62 @@ describe("Memory - reset()", () => {
       filters: { user_id: userId },
     });
     expect(after.results).toHaveLength(0);
+  });
+
+  test.each([false, true])(
+    "reset clears entity links after reopening the database (warm=%s)",
+    async (warm) => {
+      const dir = mkdtempSync(join(tmpdir(), "mem0-reset-"));
+      const open = () =>
+        createMemory({
+          vectorStore: {
+            provider: "memory",
+            config: { dimension: 1536, dbPath: join(dir, "facts.db") },
+          },
+          historyDbPath: join(dir, "history.db"),
+        });
+      const filters = { user_id: "u1" };
+      let mem = open();
+      try {
+        const first = await mem.add('I visited "Green Valley".', {
+          userId: "u1",
+        });
+        const oldId = first.results[0].id;
+        await mem.close();
+        mem = open();
+        if (warm) await mem.search('"Green Valley"', { filters });
+
+        await mem.reset();
+        const primary = await mem.getAll({ filters });
+        const [rows] = await (await mem["getEntityStore"]()).list(filters);
+        const stale = rows.some((r) =>
+          r.payload.linkedMemoryIds.includes(oldId),
+        );
+        expect(primary.results).toHaveLength(0);
+        expect(stale).toBe(false);
+      } finally {
+        await mem.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("reset does not create a missing entity database", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "mem0-reset-"));
+    const mem = createMemory({
+      vectorStore: {
+        provider: "memory",
+        config: { dimension: 1536, dbPath: join(dir, "facts.db") },
+      },
+      historyDbPath: join(dir, "history.db"),
+    });
+    try {
+      await mem.reset();
+      expect(existsSync(join(dir, "facts_entities.db"))).toBe(false);
+    } finally {
+      await mem.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
