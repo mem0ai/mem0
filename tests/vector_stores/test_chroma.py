@@ -419,3 +419,80 @@ def test_generate_where_clause_not_contains_negates_instead_of_vanishing():
 
     result = ChromaDB._generate_where_clause({"$not": [{"title": {"icontains": "draft"}}]})
     assert result == {"title": {"$ne": "draft"}}
+
+
+def test_generate_where_clause_uppercase_and_or():
+    """Uppercase AND/OR (the documented syntax, accepted by Qdrant) must be
+    treated as logical operators, not as a metadata field named "AND"."""
+    filters = {"AND": [{"user": "alice"}, {"OR": [{"tag": "x"}, {"tag": "y"}]}]}
+    result = ChromaDB._generate_where_clause(filters)
+    assert result == {
+        "$and": [
+            {"user": {"$eq": "alice"}},
+            {"$or": [{"tag": {"$eq": "x"}}, {"tag": {"$eq": "y"}}]},
+        ]
+    }
+
+
+def test_generate_where_clause_uppercase_not():
+    """Uppercase NOT behaves the same as $not."""
+    assert ChromaDB._generate_where_clause({"NOT": [{"status": "archived"}]}) == {"status": {"$ne": "archived"}}
+    assert ChromaDB._generate_where_clause({"NOT": [{"count": {"gt": 5}}]}) == ChromaDB._generate_where_clause(
+        {"$not": [{"count": {"gt": 5}}]}
+    )
+
+
+def test_generate_where_clause_lowercase_and():
+    """$and is accepted as well, and the first spelling of an operator wins."""
+    result = ChromaDB._generate_where_clause({"$and": [{"user": "alice"}, {"tag": "x"}]})
+    assert result == {"$and": [{"user": {"$eq": "alice"}}, {"tag": {"$eq": "x"}}]}
+
+    result = ChromaDB._generate_where_clause({"OR": [{"tag": "x"}, {"tag": "y"}], "$or": [{"tag": "x"}, {"tag": "y"}]})
+    assert result == {"$or": [{"tag": {"$eq": "x"}}, {"tag": {"$eq": "y"}}]}
+
+
+def test_generate_where_clause_not_with_nested_or():
+    """NOT over a nested group is pushed down with De Morgan's laws."""
+    filters = {"NOT": [{"OR": [{"tag": "x"}, {"age": {"gte": 18}}]}]}
+    result = ChromaDB._generate_where_clause(filters)
+    assert result == {"$and": [{"tag": {"$ne": "x"}}, {"age": {"$lt": 18}}]}
+
+
+def test_generate_where_clause_nested_groups_mixed_with_fields():
+    """Logical groups combine with plain field conditions at any level."""
+    filters = {
+        "user_id": "alice",
+        "OR": [{"AND": [{"tag": "x"}, {"score": {"gt": 0.5}}]}, {"pinned": True}],
+    }
+    result = ChromaDB._generate_where_clause(filters)
+    assert result == {
+        "$and": [
+            {"user_id": {"$eq": "alice"}},
+            {
+                "$or": [
+                    {"$and": [{"tag": {"$eq": "x"}}, {"score": {"$gt": 0.5}}]},
+                    {"pinned": {"$eq": True}},
+                ]
+            },
+        ]
+    }
+
+
+def test_generate_where_clause_logical_group_skips_wildcards():
+    """Wildcard-only branches drop out instead of producing empty clauses."""
+    assert ChromaDB._generate_where_clause({"AND": [{"user": "*"}, {"tag": "x"}]}) == {"tag": {"$eq": "x"}}
+    assert ChromaDB._generate_where_clause({"OR": [{"user": "*"}]}) is None
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"AND": {"user": "alice"}},
+        {"OR": "alice"},
+        {"NOT": ["archived"]},
+    ],
+)
+def test_generate_where_clause_rejects_malformed_logical_operators(filters):
+    """Malformed logical operators fail loudly, matching the Qdrant store."""
+    with pytest.raises(ValueError):
+        ChromaDB._generate_where_clause(filters)

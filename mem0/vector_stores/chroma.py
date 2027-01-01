@@ -326,49 +326,86 @@ class ChromaDB(VectorStoreBase):
                 return clauses[0]
             return {operator: clauses}
 
-        processed_filters = []
+        # Uppercase AND/OR/NOT is the documented filter syntax (and what the
+        # Qdrant store accepts); Memory._process_metadata_filters emits the
+        # $-prefixed spelling. Treat both the same, first spelling wins.
+        logical_keys = {"AND": "$and", "OR": "$or", "NOT": "$not", "$and": "$and", "$or": "$or", "$not": "$not"}
+        # Negation of an already converted ChromaDB operator.
+        negate_op = {
+            "$eq": "$ne",
+            "$ne": "$eq",
+            "$gt": "$lte",
+            "$gte": "$lt",
+            "$lt": "$gte",
+            "$lte": "$gt",
+            "$in": "$nin",
+            "$nin": "$in",
+        }
 
-        for key, value in where.items():
-            if key == "$or":
-                or_conditions = []
-                for condition in value:
-                    sub_clauses = []
-                    for sub_key, sub_value in condition.items():
-                        sub_clauses.extend(convert_condition(sub_key, sub_value))
-                    combined = combine(sub_clauses, "$and")
+        def negate_clause(clause: dict) -> dict:
+            """Negate a converted clause with De Morgan's laws."""
+            if "$and" in clause:
+                return {"$or": [negate_clause(c) for c in clause["$and"]]}
+            if "$or" in clause:
+                return {"$and": [negate_clause(c) for c in clause["$or"]]}
+            ((field, expr),) = clause.items()
+            ((op, val),) = expr.items()
+            return {field: {negate_op[op]: val}}
+
+        def negate_condition(condition: dict):
+            """Negate one NOT entry: NOT(a AND b) == (NOT a) OR (NOT b)."""
+            if any(k in logical_keys for k in condition):
+                # Nested logical group: build it, then push the NOT down.
+                built = build(condition)
+                return negate_clause(built) if built else None
+            negated_fields = []
+            for sub_key, sub_value in condition.items():
+                if isinstance(sub_value, dict):
+                    for op, val in sub_value.items():
+                        # Unknown operators mirror the positive-path
+                        # equality fallback as inequality (previously
+                        # they were silently dropped, which could
+                        # erase the entire NOT clause).
+                        negated_fields.append({sub_key: {negate_map.get(op, "$ne"): val}})
+                else:
+                    negated_fields.append({sub_key: {"$ne": sub_value}})
+            return combine(negated_fields, "$or")
+
+        def build(filters: dict):
+            """Convert one filter dict (possibly nested) to a ChromaDB clause."""
+            seen = set()
+            processed_filters = []
+
+            for key, value in filters.items():
+                logical = logical_keys.get(key)
+                if logical is None:
+                    # Regular condition
+                    combined = combine(convert_condition(key, value), "$and")
                     if combined:
-                        or_conditions.append(combined)
-                combined_or = combine(or_conditions, "$or")
-                if combined_or:
-                    processed_filters.append(combined_or)
+                        processed_filters.append(combined)
+                    continue
 
-            elif key == "$not":
-                negated_per_group = []
-                for condition in value:
-                    negated_fields = []
-                    for sub_key, sub_value in condition.items():
-                        if isinstance(sub_value, dict):
-                            for op, val in sub_value.items():
-                                # Unknown operators mirror the positive-path
-                                # equality fallback as inequality (previously
-                                # they were silently dropped, which could
-                                # erase the entire NOT clause).
-                                negated_fields.append({sub_key: {negate_map.get(op, "$ne"): val}})
-                        else:
-                            negated_fields.append({sub_key: {"$ne": sub_value}})
-                    # NOT(a AND b) == (NOT a) OR (NOT b)
-                    combined = combine(negated_fields, "$or")
-                    if combined:
-                        negated_per_group.append(combined)
-                combined_not = combine(negated_per_group, "$and")
-                if combined_not:
-                    processed_filters.append(combined_not)
+                if logical in seen:
+                    continue
+                seen.add(logical)
+                if not isinstance(value, list):
+                    raise ValueError(f"{key} filter value must be a list of filter dicts, got {type(value).__name__}")
+                for i, item in enumerate(value):
+                    if not isinstance(item, dict):
+                        raise ValueError(
+                            f"{key} filter list item at index {i} must be a dict, got {type(item).__name__}: {item!r}"
+                        )
 
-            else:
-                # Regular condition
-                combined = combine(convert_condition(key, value), "$and")
+                if logical == "$not":
+                    # Each entry is excluded on its own: NOT [a, b] == (NOT a) AND (NOT b)
+                    negated = [n for n in (negate_condition(c) for c in value) if n]
+                    combined = combine(negated, "$and")
+                else:
+                    combined = combine([c for c in (build(sub) for sub in value) if c], logical)
                 if combined:
                     processed_filters.append(combined)
 
+            return combine(processed_filters, "$and")
+
         # Return appropriate format based on number of conditions
-        return combine(processed_filters, "$and")
+        return build(where)
