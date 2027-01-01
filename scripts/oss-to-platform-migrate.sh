@@ -696,7 +696,7 @@ def normalize_qdrant_point(point: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(payload, dict):
         payload = {}
 
-    promoted_payload_keys = ("user_id", "agent_id", "run_id", "actor_id", "role")
+    promoted_payload_keys = ("user_id", "agent_id", "run_id", "actor_id", "role", "expiration_date")
     core_and_promoted_keys = {
         "data",
         "hash",
@@ -878,6 +878,10 @@ def build_import_payload(source: Dict[str, Any], record: Dict[str, Any]) -> Dict
     timestamp = parse_timestamp(record.get("created_at"))
     if timestamp is not None:
         payload["timestamp"] = timestamp
+
+    expiration_date = record.get("expiration_date")
+    if expiration_date:
+        payload["expiration_date"] = expiration_date
 
     if not any(payload.get(key) for key in ("user_id", "agent_id", "run_id")):
         raise MigrationError("record must have at least one of user_id, agent_id, or run_id")

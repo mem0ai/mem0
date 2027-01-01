@@ -836,3 +836,53 @@ def test_full_flow_auth_export_and_imports_memories(tmp_path: Path) -> None:
     event_names = [event["event"] for event in events]
     assert "oss.migrate.authenticated" in event_names
     assert "oss.migrate.completed" in event_names
+
+
+def test_full_flow_preserves_expiration_date_at_top_level(tmp_path: Path) -> None:
+    qdrant_pages = [
+        {
+            "points": [
+                {
+                    "id": "trial",
+                    "payload": {
+                        "data": "Trial memory",
+                        "user_id": "alice",
+                        "expiration_date": "2030-01-31",
+                    },
+                },
+                {
+                    "id": "permanent",
+                    "payload": {
+                        "data": "Permanent memory",
+                        "user_id": "alice",
+                    },
+                },
+            ],
+            "next_page_offset": None,
+        }
+    ]
+
+    with MigrationHTTPServer(ping_emails={"verified-key": "alice@example.com"}, qdrant_pages=qdrant_pages) as server:
+        result, _mem0_dir, _output_path = run_full_script(
+            tmp_path,
+            server,
+            "--email",
+            "alice@example.com",
+            "--code",
+            "123456",
+            "--user-id",
+            "alice",
+        )
+
+    assert result.returncode == 0, result.stderr
+    adds = [request["body"] for request in server.requests if request["path"] == "/v3/memories/add/"]
+    assert len(adds) == 2
+
+    trial_req = next(req for req in adds if req["messages"][0]["content"] == "Trial memory")
+    assert trial_req["expiration_date"] == "2030-01-31"
+    assert "expiration_date" not in trial_req["metadata"]
+
+    perm_req = next(req for req in adds if req["messages"][0]["content"] == "Permanent memory")
+    assert "expiration_date" not in perm_req
+    assert "expiration_date" not in perm_req["metadata"]
+
