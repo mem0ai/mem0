@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 import warnings
@@ -512,6 +513,8 @@ class Memory(MemoryBase):
 
         # Entity store is initialized lazily on first use
         self._entity_store = None
+        # Serialize read-modify-write operations on linked_memory_ids.
+        self._entity_lock = threading.RLock()
 
         if MEM0_TELEMETRY:
             # Create telemetry config manually to avoid deepcopy issues with thread locks
@@ -607,102 +610,97 @@ class Memory(MemoryBase):
         try:
             entity_embedding = self.embedding_model.embed(entity_text, "add")
             search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
-            exact_match = self._existing_entities_by_text(search_filters).get(self._normalize_entity_text(entity_text))
+            with self._entity_lock:
+                exact_match = self._existing_entities_by_text(search_filters).get(self._normalize_entity_text(entity_text))
 
-            existing = []
-            if exact_match is None:
-                existing = self.entity_store.search(
-                    query=entity_text,
-                    vectors=entity_embedding,
-                    top_k=1,
-                    filters=search_filters,
-                )
-
-            semantic_match = existing[0] if existing and existing[0].score >= 0.95 else None
-            match = exact_match or semantic_match
-            if match:
-                # Update existing entity's linked_memory_ids
-                payload = match.payload or {}
-                linked_ids = payload.get("linked_memory_ids", [])
-                if memory_id not in linked_ids:
-                    linked_ids.append(memory_id)
-                    payload["linked_memory_ids"] = linked_ids
-                    self.entity_store.update(
-                        vector_id=match.id,
-                        vector=None,
-                        payload=payload,
+                existing = []
+                if exact_match is None:
+                    existing = self.entity_store.search(
+                        query=entity_text,
+                        vectors=entity_embedding,
+                        top_k=1,
+                        filters=search_filters,
                     )
-            else:
-                # Create new entity
-                entity_id = str(uuid.uuid4())
-                entity_payload = {
-                    "data": entity_text,
-                    "entity_type": entity_type,
-                    "linked_memory_ids": [memory_id],
-                    **{k: v for k, v in search_filters.items()},
-                }
-                self.entity_store.insert(
-                    vectors=[entity_embedding],
-                    ids=[entity_id],
-                    payloads=[entity_payload],
-                )
+
+                semantic_match = existing[0] if existing and existing[0].score >= 0.95 else None
+                match = exact_match or semantic_match
+                if match:
+                    # Copy before mutation: two callers must not share/mutate the same payload list.
+                    payload = dict(match.payload or {})
+                    linked_ids = list(payload.get("linked_memory_ids", []))
+                    if memory_id not in linked_ids:
+                        linked_ids.append(memory_id)
+                        payload["linked_memory_ids"] = linked_ids
+                        self.entity_store.update(
+                            vector_id=match.id,
+                            vector=None,
+                            payload=payload,
+                        )
+                else:
+                    entity_id = str(uuid.uuid4())
+                    entity_payload = {
+                        "data": entity_text,
+                        "entity_type": entity_type,
+                        "linked_memory_ids": [memory_id],
+                        **{k: v for k, v in search_filters.items()},
+                    }
+                    self.entity_store.insert(
+                        vectors=[entity_embedding],
+                        ids=[entity_id],
+                        payloads=[entity_payload],
+                    )
         except Exception as e:
             logger.warning(f"Entity upsert failed for '{entity_text}': {e}")
 
     def _remove_memory_from_entity_store(self, memory_id, filters):
         """Strip `memory_id` from every entity record scoped to `filters`.
 
-        For each entity whose `linked_memory_ids` contains `memory_id`:
-          - remove the id; if the list becomes empty, delete the entity record.
-          - otherwise re-embed the entity text and update the payload
-            (the vector store's update() requires a vector).
-
-        No-op if the entity store has never been initialized in this process.
-        Errors on individual entities are swallowed at debug level; outer
-        failures are swallowed at warning level so the primary delete/update
-        path is never broken by entity cleanup.
+        Serialized with entity adds so a concurrent add cannot be overwritten by
+        a stale snapshot or delete an entity that just gained another link.
         """
         if self._entity_store is None:
             return
         search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
         try:
-            listed = self.entity_store.list(filters=search_filters, top_k=10000)
-            rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
-            for row in rows or []:
-                try:
-                    payload = getattr(row, "payload", None) or {}
-                    linked = payload.get("linked_memory_ids", [])
-                    if not isinstance(linked, list) or memory_id not in linked:
-                        continue
-                    remaining = [mid for mid in linked if mid != memory_id]
-                    if not remaining:
-                        try:
-                            self.entity_store.delete(vector_id=row.id)
-                        except Exception as e:
-                            logger.debug(f"Entity delete failed for id={row.id}: {e}")
-                    else:
-                        entity_text = payload.get("data")
-                        if not isinstance(entity_text, str) or not entity_text:
-                            logger.debug(f"Entity id={row.id} missing 'data'; skipping update during cleanup")
+            with self._entity_lock:
+                listed = self.entity_store.list(filters=search_filters, top_k=10000)
+                rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
+                for row in rows or []:
+                    try:
+                        payload = getattr(row, "payload", None) or {}
+                        linked = payload.get("linked_memory_ids", [])
+                        if not isinstance(linked, list) or memory_id not in linked:
                             continue
-                        try:
-                            vec = self.embedding_model.embed(entity_text, "update")
-                        except Exception as e:
-                            logger.debug(f"Entity re-embed failed for '{entity_text}': {e}")
-                            continue
-                        new_payload = {**payload, "linked_memory_ids": remaining}
-                        try:
-                            self.entity_store.update(
-                                vector_id=row.id,
-                                vector=vec,
-                                payload=new_payload,
-                            )
-                        except Exception as e:
-                            logger.debug(f"Entity update failed for id={row.id}: {e}")
-                except Exception as e:
-                    logger.debug(f"Entity cleanup error: {e}")
+                        remaining = [mid for mid in linked if mid != memory_id]
+                        if not remaining:
+                            try:
+                                self.entity_store.delete(vector_id=row.id)
+                            except Exception as e:
+                                logger.debug(f"Entity delete failed for id={row.id}: {e}")
+                        else:
+                            entity_text = payload.get("data")
+                            if not isinstance(entity_text, str) or not entity_text:
+                                logger.debug(f"Entity id={row.id} missing 'data'; skipping update during cleanup")
+                                continue
+                            try:
+                                vec = self.embedding_model.embed(entity_text, "update")
+                            except Exception as e:
+                                logger.debug(f"Entity re-embed failed for '{entity_text}': {e}")
+                                continue
+                            new_payload = {**payload, "linked_memory_ids": remaining}
+                            try:
+                                self.entity_store.update(
+                                    vector_id=row.id,
+                                    vector=vec,
+                                    payload=new_payload,
+                                )
+                            except Exception as e:
+                                logger.debug(f"Entity update failed for id={row.id}: {e}")
+                    except Exception as e:
+                        logger.debug(f"Entity cleanup error: {e}")
         except Exception as e:
             logger.warning(f"Entity store cleanup failed for memory_id={memory_id}: {e}")
+
 
     def _link_entities_for_memory(self, memory_id, text, filters):
         """Extract entities from `text` and link them to `memory_id` in the
@@ -1145,61 +1143,62 @@ class Memory(MemoryBase):
                 if valid:
                     valid_indices, valid_keys = zip(*valid)
                     valid_vectors = [entity_embeddings[i] for i in valid_indices]
-                    exact_matches = self._existing_entities_by_text(search_filters)
+                    with self._entity_lock:
+                        exact_matches = self._existing_entities_by_text(search_filters)
 
-                    # 7c: Batch search for existing entities
-                    valid_texts = [global_entities[k][1] for k in valid_keys]
-                    existing_matches = self.entity_store.search_batch(
-                        queries=valid_texts,
-                        vectors_list=valid_vectors,
-                        top_k=1,
-                        filters=search_filters,
-                    )
+                        # 7c: Batch search for existing entities
+                        valid_texts = [global_entities[k][1] for k in valid_keys]
+                        existing_matches = self.entity_store.search_batch(
+                            queries=valid_texts,
+                            vectors_list=valid_vectors,
+                            top_k=1,
+                            filters=search_filters,
+                        )
 
-                    # 7d: Separate into inserts vs updates
-                    to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
-                    for j, key in enumerate(valid_keys):
-                        entity_type, entity_text, memory_ids = global_entities[key]
-                        matches = existing_matches[j] if j < len(existing_matches) else []
-                        exact_match = exact_matches.get(key)
+                        # 7d: Separate into inserts vs updates
+                        to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
+                        for j, key in enumerate(valid_keys):
+                            entity_type, entity_text, memory_ids = global_entities[key]
+                            matches = existing_matches[j] if j < len(existing_matches) else []
+                            exact_match = exact_matches.get(key)
 
-                        semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
-                        match = exact_match or semantic_match
-                        if match:
-                            # Update existing entity
-                            payload = match.payload or {}
-                            linked = set(payload.get("linked_memory_ids", []))
-                            linked |= memory_ids
-                            payload["linked_memory_ids"] = sorted(linked)
+                            semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
+                            match = exact_match or semantic_match
+                            if match:
+                                # Update existing entity; copy snapshot before mutation.
+                                payload = dict(match.payload or {})
+                                linked = set(payload.get("linked_memory_ids", []))
+                                linked |= memory_ids
+                                payload["linked_memory_ids"] = sorted(linked)
+                                try:
+                                    self.entity_store.update(
+                                        vector_id=match.id,
+                                        vector=None,
+                                        payload=payload,
+                                    )
+                                except Exception as e:
+                                    logger.debug(f"Entity update failed for '{entity_text}': {e}")
+                            else:
+                                # New entity — collect for batch insert
+                                to_insert_vectors.append(valid_vectors[j])
+                                to_insert_ids.append(str(uuid.uuid4()))
+                                to_insert_payloads.append({
+                                    "data": entity_text,
+                                    "entity_type": entity_type,
+                                    "linked_memory_ids": sorted(memory_ids),
+                                    **search_filters,
+                                })
+
+                        # 7e: Single batch insert for all new entities
+                        if to_insert_vectors:
                             try:
-                                self.entity_store.update(
-                                    vector_id=match.id,
-                                    vector=None,
-                                    payload=payload,
+                                self.entity_store.insert(
+                                    vectors=to_insert_vectors,
+                                    ids=to_insert_ids,
+                                    payloads=to_insert_payloads,
                                 )
                             except Exception as e:
-                                logger.debug(f"Entity update failed for '{entity_text}': {e}")
-                        else:
-                            # New entity — collect for batch insert
-                            to_insert_vectors.append(valid_vectors[j])
-                            to_insert_ids.append(str(uuid.uuid4()))
-                            to_insert_payloads.append({
-                                "data": entity_text,
-                                "entity_type": entity_type,
-                                "linked_memory_ids": sorted(memory_ids),
-                                **search_filters,
-                            })
-
-                    # 7e: Single batch insert for all new entities
-                    if to_insert_vectors:
-                        try:
-                            self.entity_store.insert(
-                                vectors=to_insert_vectors,
-                                ids=to_insert_ids,
-                                payloads=to_insert_payloads,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Batch entity insert failed: {e}")
+                                logger.warning(f"Batch entity insert failed: {e}")
         except Exception as e:
             logger.warning(f"Batch entity linking failed: {e}")
 
@@ -2210,6 +2209,8 @@ class AsyncMemory(MemoryBase):
         self.api_version = self.config.version
         self.custom_instructions = self.config.custom_instructions
         self._entity_store = None
+        # Created lazily inside the running event loop (Python 3.9 compatible).
+        self._entity_lock = None
 
         # Initialize reranker if configured
         self.reranker = None
@@ -2266,6 +2267,11 @@ class AsyncMemory(MemoryBase):
             )
         return self._entity_store
 
+    def _entity_mutation_lock(self):
+        if self._entity_lock is None:
+            self._entity_lock = asyncio.Lock()
+        return self._entity_lock
+
     @staticmethod
     def _normalize_entity_text(value: str) -> str:
         return " ".join(value.strip().lower().split())
@@ -2290,73 +2296,70 @@ class AsyncMemory(MemoryBase):
         return rows_by_text
 
     async def _upsert_entity_async(self, entity_text, entity_type, memory_id, filters):
-        """Async variant of `_upsert_entity` — per-entity search-then-update-or-insert."""
+        """Async variant of `Memory._upsert_entity` — serialized read-modify-write."""
         try:
             entity_embedding = await asyncio.to_thread(self.embedding_model.embed, entity_text, "add")
             search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
-            exact_match = (
-                await asyncio.to_thread(self._existing_entities_by_text, search_filters)
-            ).get(self._normalize_entity_text(entity_text))
+            async with self._entity_mutation_lock():
+                exact_match = (
+                    await asyncio.to_thread(self._existing_entities_by_text, search_filters)
+                ).get(self._normalize_entity_text(entity_text))
 
-            existing = []
-            if exact_match is None:
-                existing = await asyncio.to_thread(
-                    self.entity_store.search,
-                    query=entity_text,
-                    vectors=entity_embedding,
-                    top_k=1,
-                    filters=search_filters,
-                )
-
-            semantic_match = existing[0] if existing and existing[0].score >= 0.95 else None
-            match = exact_match or semantic_match
-            if match:
-                payload = match.payload or {}
-                linked_ids = payload.get("linked_memory_ids", [])
-                if memory_id not in linked_ids:
-                    linked_ids.append(memory_id)
-                    payload["linked_memory_ids"] = linked_ids
-                    await asyncio.to_thread(
-                        self.entity_store.update,
-                        vector_id=match.id,
-                        vector=None,
-                        payload=payload,
+                existing = []
+                if exact_match is None:
+                    existing = await asyncio.to_thread(
+                        self.entity_store.search,
+                        query=entity_text,
+                        vectors=entity_embedding,
+                        top_k=1,
+                        filters=search_filters,
                     )
-            else:
-                entity_id = str(uuid.uuid4())
-                entity_payload = {
-                    "data": entity_text,
-                    "entity_type": entity_type,
-                    "linked_memory_ids": [memory_id],
-                    **{k: v for k, v in search_filters.items()},
-                }
-                await asyncio.to_thread(
-                    self.entity_store.insert,
-                    vectors=[entity_embedding],
-                    ids=[entity_id],
-                    payloads=[entity_payload],
-                )
+
+                semantic_match = existing[0] if existing and existing[0].score >= 0.95 else None
+                match = exact_match or semantic_match
+                if match:
+                    payload = dict(match.payload or {})
+                    linked_ids = list(payload.get("linked_memory_ids", []))
+                    if memory_id not in linked_ids:
+                        linked_ids.append(memory_id)
+                        payload["linked_memory_ids"] = linked_ids
+                        await asyncio.to_thread(
+                            self.entity_store.update,
+                            vector_id=match.id,
+                            vector=None,
+                            payload=payload,
+                        )
+                else:
+                    entity_id = str(uuid.uuid4())
+                    entity_payload = {
+                        "data": entity_text,
+                        "entity_type": entity_type,
+                        "linked_memory_ids": [memory_id],
+                        **{k: v for k, v in search_filters.items()},
+                    }
+                    await asyncio.to_thread(
+                        self.entity_store.insert,
+                        vectors=[entity_embedding],
+                        ids=[entity_id],
+                        payloads=[entity_payload],
+                    )
         except Exception as e:
             logger.warning(f"Entity upsert failed for '{entity_text}' (async): {e}")
 
     async def _bulk_clear_entity_store(self, filters):
-        """Delete all entity records matching the given scope filters.
-
-        Used by delete_all to avoid the race condition that occurs when
-        concurrent _delete_memory coroutines each try to read-modify-write
-        the same entity rows' linked_memory_ids lists.
-        """
+        """Delete all entity records matching the given scope filters."""
         if self._entity_store is None:
             return
         search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
         try:
-            listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
-            rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
-            for row in rows or []:
-                try:
-                    await asyncio.to_thread(self.entity_store.delete, vector_id=row.id)
-                except Exception as e:
-                    logger.debug(f"Bulk entity delete failed for id={row.id}: {e}")
+            async with self._entity_mutation_lock():
+                listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
+                rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
+                for row in rows or []:
+                    try:
+                        await asyncio.to_thread(self.entity_store.delete, vector_id=row.id)
+                    except Exception as e:
+                        logger.debug(f"Bulk entity delete failed for id={row.id}: {e}")
         except Exception as e:
             logger.warning(f"Bulk entity store cleanup failed: {e}")
 
@@ -2366,42 +2369,43 @@ class AsyncMemory(MemoryBase):
             return
         search_filters = {k: v for k, v in filters.items() if k in ("user_id", "agent_id", "run_id") and v}
         try:
-            listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
-            rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
-            for row in rows or []:
-                try:
-                    payload = getattr(row, "payload", None) or {}
-                    linked = payload.get("linked_memory_ids", [])
-                    if not isinstance(linked, list) or memory_id not in linked:
-                        continue
-                    remaining = [mid for mid in linked if mid != memory_id]
-                    if not remaining:
-                        try:
-                            await asyncio.to_thread(self.entity_store.delete, vector_id=row.id)
-                        except Exception as e:
-                            logger.debug(f"Entity delete failed for id={row.id} (async): {e}")
-                    else:
-                        entity_text = payload.get("data")
-                        if not isinstance(entity_text, str) or not entity_text:
-                            logger.debug(f"Entity id={row.id} missing 'data'; skipping update during cleanup (async)")
+            async with self._entity_mutation_lock():
+                listed = await asyncio.to_thread(self.entity_store.list, filters=search_filters, top_k=10000)
+                rows = listed[0] if isinstance(listed, (list, tuple)) and listed and isinstance(listed[0], list) else listed
+                for row in rows or []:
+                    try:
+                        payload = getattr(row, "payload", None) or {}
+                        linked = payload.get("linked_memory_ids", [])
+                        if not isinstance(linked, list) or memory_id not in linked:
                             continue
-                        try:
-                            vec = await asyncio.to_thread(self.embedding_model.embed, entity_text, "update")
-                        except Exception as e:
-                            logger.debug(f"Entity re-embed failed for '{entity_text}' (async): {e}")
-                            continue
-                        new_payload = {**payload, "linked_memory_ids": remaining}
-                        try:
-                            await asyncio.to_thread(
-                                self.entity_store.update,
-                                vector_id=row.id,
-                                vector=vec,
-                                payload=new_payload,
-                            )
-                        except Exception as e:
-                            logger.debug(f"Entity update failed for id={row.id} (async): {e}")
-                except Exception as e:
-                    logger.debug(f"Entity cleanup error (async): {e}")
+                        remaining = [mid for mid in linked if mid != memory_id]
+                        if not remaining:
+                            try:
+                                await asyncio.to_thread(self.entity_store.delete, vector_id=row.id)
+                            except Exception as e:
+                                logger.debug(f"Entity delete failed for id={row.id} (async): {e}")
+                        else:
+                            entity_text = payload.get("data")
+                            if not isinstance(entity_text, str) or not entity_text:
+                                logger.debug(f"Entity id={row.id} missing 'data'; skipping update during cleanup (async)")
+                                continue
+                            try:
+                                vec = await asyncio.to_thread(self.embedding_model.embed, entity_text, "update")
+                            except Exception as e:
+                                logger.debug(f"Entity re-embed failed for '{entity_text}' (async): {e}")
+                                continue
+                            new_payload = {**payload, "linked_memory_ids": remaining}
+                            try:
+                                await asyncio.to_thread(
+                                    self.entity_store.update,
+                                    vector_id=row.id,
+                                    vector=vec,
+                                    payload=new_payload,
+                                )
+                            except Exception as e:
+                                logger.debug(f"Entity update failed for id={row.id} (async): {e}")
+                    except Exception as e:
+                        logger.debug(f"Entity cleanup error (async): {e}")
         except Exception as e:
             logger.warning(f"Entity store cleanup failed for memory_id={memory_id} (async): {e}")
 
@@ -2827,62 +2831,63 @@ class AsyncMemory(MemoryBase):
                 if valid:
                     valid_indices, valid_keys = zip(*valid)
                     valid_vectors = [entity_embeddings[i] for i in valid_indices]
-                    exact_matches = await asyncio.to_thread(self._existing_entities_by_text, search_filters)
+                    async with self._entity_mutation_lock():
+                        exact_matches = await asyncio.to_thread(self._existing_entities_by_text, search_filters)
 
-                    # 7c: Batch search for existing entities
-                    valid_texts = [global_entities[k][1] for k in valid_keys]
-                    existing_matches = await asyncio.to_thread(
-                        self.entity_store.search_batch,
-                        queries=valid_texts,
-                        vectors_list=valid_vectors,
-                        top_k=1,
-                        filters=search_filters,
-                    )
+                        # 7c: Batch search for existing entities
+                        valid_texts = [global_entities[k][1] for k in valid_keys]
+                        existing_matches = await asyncio.to_thread(
+                            self.entity_store.search_batch,
+                            queries=valid_texts,
+                            vectors_list=valid_vectors,
+                            top_k=1,
+                            filters=search_filters,
+                        )
 
-                    # 7d: Separate into inserts vs updates
-                    to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
-                    for j, key in enumerate(valid_keys):
-                        entity_type, entity_text, memory_ids = global_entities[key]
-                        matches = existing_matches[j] if j < len(existing_matches) else []
-                        exact_match = exact_matches.get(key)
+                        # 7d: Separate into inserts vs updates
+                        to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
+                        for j, key in enumerate(valid_keys):
+                            entity_type, entity_text, memory_ids = global_entities[key]
+                            matches = existing_matches[j] if j < len(existing_matches) else []
+                            exact_match = exact_matches.get(key)
 
-                        semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
-                        match = exact_match or semantic_match
-                        if match:
-                            payload = match.payload or {}
-                            linked = set(payload.get("linked_memory_ids", []))
-                            linked |= memory_ids
-                            payload["linked_memory_ids"] = sorted(linked)
+                            semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
+                            match = exact_match or semantic_match
+                            if match:
+                                payload = dict(match.payload or {})
+                                linked = set(payload.get("linked_memory_ids", []))
+                                linked |= memory_ids
+                                payload["linked_memory_ids"] = sorted(linked)
+                                try:
+                                    await asyncio.to_thread(
+                                        self.entity_store.update,
+                                        vector_id=match.id,
+                                        vector=None,
+                                        payload=payload,
+                                    )
+                                except Exception as e:
+                                    logger.debug(f"Entity update failed for '{entity_text}' (async): {e}")
+                            else:
+                                to_insert_vectors.append(valid_vectors[j])
+                                to_insert_ids.append(str(uuid.uuid4()))
+                                to_insert_payloads.append({
+                                    "data": entity_text,
+                                    "entity_type": entity_type,
+                                    "linked_memory_ids": sorted(memory_ids),
+                                    **search_filters,
+                                })
+
+                        # 7e: Batch insert new entities
+                        if to_insert_vectors:
                             try:
                                 await asyncio.to_thread(
-                                    self.entity_store.update,
-                                    vector_id=match.id,
-                                    vector=None,
-                                    payload=payload,
+                                    self.entity_store.insert,
+                                    vectors=to_insert_vectors,
+                                    ids=to_insert_ids,
+                                    payloads=to_insert_payloads,
                                 )
                             except Exception as e:
-                                logger.debug(f"Entity update failed for '{entity_text}' (async): {e}")
-                        else:
-                            to_insert_vectors.append(valid_vectors[j])
-                            to_insert_ids.append(str(uuid.uuid4()))
-                            to_insert_payloads.append({
-                                "data": entity_text,
-                                "entity_type": entity_type,
-                                "linked_memory_ids": sorted(memory_ids),
-                                **search_filters,
-                            })
-
-                    # 7e: Batch insert new entities
-                    if to_insert_vectors:
-                        try:
-                            await asyncio.to_thread(
-                                self.entity_store.insert,
-                                vectors=to_insert_vectors,
-                                ids=to_insert_ids,
-                                payloads=to_insert_payloads,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Batch entity insert failed (async): {e}")
+                                logger.warning(f"Batch entity insert failed (async): {e}")
         except Exception as e:
             logger.warning(f"Batch entity linking failed (async): {e}")
 
