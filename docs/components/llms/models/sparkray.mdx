@@ -1,0 +1,104 @@
+---
+title: SparkRay
+description: "Configure SparkRay as an OpenAI-compatible LLM provider in Mem0 using a single API key with direct USD pay-as-you-go metering."
+---
+
+[SparkRay](https://sparkray.ai/) provides a unified [OpenAI-compatible API](https://sparkray.ai/developers/openai-compatible) at `https://api.sparkray.ai/v1` serving chat, reasoning, embedding, and multimodal models from multiple labs through a single API key with direct USD pay-as-you-go metering.
+
+## Prerequisites
+
+1. Create an account at [sparkray.ai](https://sparkray.ai/).
+2. Generate an API key in [API Keys](https://sparkray.ai/console/keys).
+3. Browse available chat model IDs in the [SparkRay model directory](https://sparkray.ai/models) or via `GET https://api.sparkray.ai/v1/models`. Chat model IDs use the `<vendor>/<model>/chat` format, for example:
+   - `openai/gpt-6.2-sol/chat`
+   - `anthropic/claude-sonnet-5.6/chat`
+   - `google/gemini-3.8-flash/chat`
+   - `deepseek/v4.1-flash/chat`
+
+## Usage
+
+Configure Mem0's built-in `openai` LLM provider to point at SparkRay's OpenAI-compatible endpoint (`https://api.sparkray.ai/v1`).
+
+<CodeGroup>
+```python Python
+import os
+from mem0 import Memory
+
+os.environ["OPENAI_API_KEY"] = "your-openai-api-key"  # used for default embedder
+os.environ["SPARKRAY_API_KEY"] = "sk-sr-your-api-key"
+
+config = {
+    "llm": {
+        "provider": "openai",
+        "config": {
+            "model": "openai/gpt-6.2-sol/chat",
+            "api_key": os.environ["SPARKRAY_API_KEY"],
+            "openai_base_url": "https://api.sparkray.ai/v1",
+            "temperature": 0.2,
+            "max_tokens": 2000,
+        },
+    }
+}
+
+m = Memory.from_config(config)
+messages = [
+    {"role": "user", "content": "I'm planning to watch a movie tonight. Any recommendations?"},
+    {"role": "assistant", "content": "How about thriller movies? They can be quite engaging."},
+    {"role": "user", "content": "I'm not a big fan of thrillers, but I love sci-fi movies."},
+    {"role": "assistant", "content": "Got it! I'll avoid thrillers and suggest sci-fi movies instead."},
+]
+m.add(messages, user_id="alice", metadata={"category": "movies"})
+```
+
+```typescript TypeScript
+import { Memory } from "mem0ai/oss";
+
+const config = {
+  llm: {
+    provider: "openai",
+    config: {
+      model: "openai/gpt-6.2-sol/chat",
+      apiKey: process.env.SPARKRAY_API_KEY || "",
+      baseURL: "https://api.sparkray.ai/v1",
+      temperature: 0.2,
+      maxTokens: 2000,
+    },
+  },
+};
+
+const memory = new Memory(config);
+const messages = [
+  {
+    role: "user",
+    content: "I'm planning to watch a movie tonight. Any recommendations?",
+  },
+  {
+    role: "assistant",
+    content: "How about thriller movies? They can be quite engaging.",
+  },
+  {
+    role: "user",
+    content: "I'm not a big fan of thrillers, but I love sci-fi movies.",
+  },
+  {
+    role: "assistant",
+    content: "Got it! I'll avoid thrillers and suggest sci-fi movies instead.",
+  },
+];
+await memory.add(messages, { userId: "alice", metadata: { category: "movies" } });
+```
+</CodeGroup>
+
+## Configuration Parameters
+
+| Parameter | Python Key | TypeScript Key | Description |
+| --- | --- | --- | --- |
+| Base URL | `openai_base_url` | `baseURL` | SparkRay OpenAI-compatible base URL (`https://api.sparkray.ai/v1`). |
+| API Key | `api_key` | `apiKey` | Your SparkRay API key (`SPARKRAY_API_KEY`). |
+| Model | `model` | `model` | SparkRay chat model ID (for example `openai/gpt-6.2-sol/chat`). |
+| Temperature | `temperature` | `temperature` | Sampling temperature. |
+| Max Tokens | `max_tokens` | `maxTokens` | Maximum completion tokens to generate. |
+
+## Config
+
+All available parameters for the `openai` provider config are listed in [Master List of All Params in Config](../config).
