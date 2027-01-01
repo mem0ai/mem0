@@ -13,6 +13,8 @@ class TestLLMRerankerConfig:
         assert config.llm is None
         assert config.scoring_prompt is None
         assert config.top_k is None
+        assert config.batch_scoring is False
+        assert config.batch_size == 20
 
     def test_nested_llm_field_accepted(self):
         config = LLMRerankerConfig(
@@ -61,3 +63,19 @@ class TestLLMRerankerInit:
         call_args = mock_factory.create.call_args
         llm_config = call_args[0][1]
         assert "api_key" not in llm_config
+
+    def test_init_scales_max_tokens_when_batch_scoring_enabled(self, mock_llm):
+        mock_factory, _ = mock_llm
+        LLMReranker({"provider": "openai", "model": "gpt-4o-mini", "batch_scoring": True, "batch_size": 20})
+
+        llm_config = mock_factory.create.call_args[0][1]
+        assert llm_config["max_tokens"] == 544
+
+    def test_init_preserves_higher_explicit_max_tokens_in_batch_mode(self, mock_llm):
+        mock_factory, _ = mock_llm
+        LLMReranker(
+            {"provider": "openai", "model": "gpt-4o-mini", "batch_scoring": True, "batch_size": 20, "max_tokens": 1024}
+        )
+
+        llm_config = mock_factory.create.call_args[0][1]
+        assert llm_config["max_tokens"] == 1024

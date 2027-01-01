@@ -142,3 +142,123 @@ class TestRerank:
 
         assert "rerank_score" not in original_doc
         assert "rerank_score" in result[0]
+
+
+class TestBatchRerank:
+    def test_batch_scoring_scores_all_docs_in_single_call(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.return_value = (
+            '{"scores": [{"id": 0, "score": 0.2}, {"id": 1, "score": 0.95}, {"id": 2, "score": 0.6}]}'
+        )
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True})
+        docs = [
+            {"memory": "low relevance"},
+            {"memory": "high relevance"},
+            {"memory": "mid relevance"},
+        ]
+
+        result = reranker.rerank("test query", docs, top_k=2)
+
+        assert mock_llm_instance.generate_response.call_count == 1
+        call_kwargs = mock_llm_instance.generate_response.call_args[1]
+        assert call_kwargs["response_format"] == {"type": "json_object"}
+        assert len(result) == 2
+        assert [d["memory"] for d in result] == ["high relevance", "mid relevance"]
+        assert [d["rerank_score"] for d in result] == [0.95, 0.6]
+        assert all("rerank_score" not in d for d in docs)
+
+    def test_batch_scoring_chunks_by_batch_size(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = [
+            '{"scores": [{"id": 0, "score": 0.1}, {"id": 1, "score": 0.8}]}',
+            '{"scores": [{"id": 0, "score": 0.4}, {"id": 1, "score": 0.9}]}',
+            '{"scores": [{"id": 0, "score": 0.6}]}',
+        ]
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True, "batch_size": 2})
+        docs = [{"memory": f"doc-{i}"} for i in range(5)]
+
+        result = reranker.rerank("query", docs)
+
+        assert mock_llm_instance.generate_response.call_count == 3
+        assert [d["memory"] for d in result] == ["doc-3", "doc-1", "doc-4", "doc-2", "doc-0"]
+
+    def test_batch_scoring_falls_back_on_malformed_json(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = [
+            "not valid json at all",
+            "0.25",
+            "0.85",
+        ]
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True})
+        docs = [{"memory": "first"}, {"memory": "second"}]
+
+        result = reranker.rerank("query", docs)
+
+        assert mock_llm_instance.generate_response.call_count == 3
+        assert result[0]["memory"] == "second"
+        assert result[0]["rerank_score"] == 0.85
+        assert result[1]["rerank_score"] == 0.25
+
+    def test_batch_scoring_rescores_missing_ids_individually(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = [
+            '{"scores": [{"id": 0, "score": 0.3}, {"id": 2, "score": 0.9}]}',
+            "0.75",
+        ]
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True})
+        docs = [{"memory": "doc0"}, {"memory": "doc1-omitted"}, {"memory": "doc2"}]
+
+        result = reranker.rerank("query", docs)
+
+        assert mock_llm_instance.generate_response.call_count == 2
+        assert [(d["memory"], d["rerank_score"]) for d in result] == [
+            ("doc2", 0.9),
+            ("doc1-omitted", 0.75),
+            ("doc0", 0.3),
+        ]
+
+    def test_batch_scoring_clamps_and_handles_fenced_json_and_non_finite(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = [
+            '```json\n{"scores": [{"id": "0", "score": 2.5}, {"id": 1, "score": -0.4}, {"id": 2, "score": "NaN"}]}\n```',
+            "0.42",
+        ]
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True})
+        docs = [{"memory": "high"}, {"memory": "low"}, {"memory": "nan-fallback"}]
+
+        result = reranker.rerank("query", docs)
+
+        assert mock_llm_instance.generate_response.call_count == 2
+        assert [(d["memory"], d["rerank_score"]) for d in result] == [
+            ("high", 1.0),
+            ("nan-fallback", 0.42),
+            ("low", 0.0),
+        ]
+
+    def test_custom_scoring_prompt_keeps_single_doc_mode(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.side_effect = ["0.4", "0.9"]
+
+        reranker = LLMReranker(
+            {"provider": "openai", "batch_scoring": True, "scoring_prompt": "Custom prompt"}
+        )
+        result = reranker.rerank("query", [{"memory": "a"}, {"memory": "b"}])
+
+        assert mock_llm_instance.generate_response.call_count == 2
+        assert result[0]["memory"] == "b"
+
+    def test_single_document_uses_single_doc_mode_even_with_batch_scoring(self, mock_llm):
+        _, mock_llm_instance = mock_llm
+        mock_llm_instance.generate_response.return_value = "0.7"
+
+        reranker = LLMReranker({"provider": "openai", "batch_scoring": True})
+        result = reranker.rerank("query", [{"memory": "only one"}])
+
+        assert mock_llm_instance.generate_response.call_count == 1
+        assert "response_format" not in mock_llm_instance.generate_response.call_args[1]
+        assert result[0]["rerank_score"] == 0.7
