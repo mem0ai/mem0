@@ -2563,3 +2563,149 @@ class TestBuildFilterConditions(unittest.TestCase):
     def test_in_accepts_list_value(self):
         conditions, params = _build_filter_conditions({"user_id": {"in": ["alice", "bob"]}})
         self.assertEqual(params, ["user_id", ["alice", "bob"]])
+
+    def test_and_operator(self):
+        conditions, params = _build_filter_conditions(
+            {
+                "$and": [
+                    {"user_id": "alice"},
+                    {"agent_id": "bot1"},
+                ]
+            }
+        )
+        self.assertEqual(conditions, ["(payload->>%s = %s AND payload->>%s = %s)"])
+        self.assertEqual(params, ["user_id", "alice", "agent_id", "bot1"])
+
+    def test_and_with_nested_or(self):
+        """Regression test for issue #8044: nested $or inside $and must recurse instead of ANY(%s)."""
+        conditions, params = _build_filter_conditions(
+            {
+                "$and": [
+                    {"$or": [{"a": 1}, {"b": 1}]},
+                    {"c": 1},
+                ]
+            }
+        )
+        self.assertEqual(
+            conditions,
+            ["(((payload->>%s = %s) OR (payload->>%s = %s)) AND payload->>%s = %s)"],
+        )
+        self.assertEqual(params, ["a", "1", "b", "1", "c", "1"])
+
+    def test_and_with_nested_not(self):
+        conditions, params = _build_filter_conditions(
+            {
+                "$and": [
+                    {"$not": [{"status": "deleted"}]},
+                    {"user_id": "alice"},
+                ]
+            }
+        )
+        self.assertEqual(conditions, ["(NOT ((payload->>%s = %s)) AND payload->>%s = %s)"])
+        self.assertEqual(params, ["status", "deleted", "user_id", "alice"])
+
+    def test_nested_and_inside_and(self):
+        conditions, params = _build_filter_conditions(
+            {
+                "$and": [
+                    {"$and": [{"a": 1}, {"b": 2}]},
+                    {"c": 3},
+                ]
+            }
+        )
+        self.assertEqual(
+            conditions,
+            ["((payload->>%s = %s AND payload->>%s = %s) AND payload->>%s = %s)"],
+        )
+        self.assertEqual(params, ["a", "1", "b", "2", "c", "3"])
+
+    def test_and_nested_inside_or_and_not(self):
+        or_conds, or_params = _build_filter_conditions(
+            {
+                "$or": [
+                    {"$and": [{"a": 1}, {"b": 2}]},
+                    {"c": 3},
+                ]
+            }
+        )
+        self.assertEqual(len(or_conds), 1)
+        self.assertIn(" AND ", or_conds[0])
+        self.assertIn(" OR ", or_conds[0])
+        self.assertEqual(or_params, ["a", "1", "b", "2", "c", "3"])
+
+        not_conds, not_params = _build_filter_conditions(
+            {
+                "$not": [
+                    {"$and": [{"a": 1}, {"b": 2}]},
+                ]
+            }
+        )
+        self.assertEqual(len(not_conds), 1)
+        self.assertTrue(not_conds[0].startswith("NOT ("))
+        self.assertIn(" AND ", not_conds[0])
+        self.assertEqual(not_params, ["a", "1", "b", "2"])
+
+    def test_and_empty_list_and_empty_subfilters(self):
+        self.assertEqual(_build_filter_conditions({"$and": []}), ([], []))
+        self.assertEqual(_build_filter_conditions({"$and": [{}]}), ([], []))
+        conditions, params = _build_filter_conditions({"$and": [{}, {"c": 1}]})
+        self.assertEqual(conditions, ["(payload->>%s = %s)"])
+        self.assertEqual(params, ["c", "1"])
+
+    def test_and_combined_with_sibling_and_operators(self):
+        conditions, params = _build_filter_conditions(
+            {
+                "user_id": "alice",
+                "$and": [
+                    {"$or": [{"score": {"gt": 10}}, {"tag": {"in": ["x", "y"]}}]},
+                    {"active": True},
+                ],
+            }
+        )
+        self.assertEqual(len(conditions), 2)
+        self.assertEqual(conditions[0], "payload->>%s = %s")
+        self.assertIn(" OR ", conditions[1])
+        self.assertIn(" AND ", conditions[1])
+        self.assertEqual(params, ["user_id", "alice", "score", 10.0, "tag", ["x", "y"], "active", "true"])
+
+    def test_and_rejects_invalid_types(self):
+        with self.assertRaises(ValueError):
+            _build_filter_conditions({"$and": "invalid"})
+        with self.assertRaises(ValueError):
+            _build_filter_conditions({"$and": [{"a": 1}, "invalid"]})
+
+    @patch("mem0.vector_stores.pgvector.PSYCOPG_VERSION", 3)
+    @patch("mem0.vector_stores.pgvector.ConnectionPool")
+    @patch.object(PGVector, "_get_cursor")
+    def test_list_with_nested_or_inside_and(self, mock_get_cursor, mock_connection_pool):
+        """Verify PGVector.list() builds a proper SQL WHERE clause for nested $or inside $and."""
+        mock_cursor = MagicMock()
+        mock_cursor.fetchall.side_effect = [
+            [("test_collection",)],
+            [("id-2", {"a": 0, "b": 1, "c": 1})],
+        ]
+        mock_get_cursor.return_value.__enter__.return_value = mock_cursor
+        mock_get_cursor.return_value.__exit__.return_value = None
+
+        pgvector = PGVector(
+            dbname="test_db",
+            collection_name="test_collection",
+            embedding_model_dims=4,
+            user="test_user",
+            password="test_pass",
+            host="localhost",
+            port=5432,
+            diskann=False,
+            hnsw=False,
+        )
+
+        flt = {"$and": [{"$or": [{"a": 1}, {"b": 1}]}, {"c": 1}]}
+        results = pgvector.list(filters=flt, top_k=10)
+
+        self.assertEqual(len(results[0]), 1)
+        self.assertEqual(results[0][0].payload, {"a": 0, "b": 1, "c": 1})
+        query_obj, query_params = mock_cursor.execute.call_args.args
+        self.assertIn("OR", str(query_obj))
+        self.assertIn("AND", str(query_obj))
+        self.assertNotIn("ANY(%s)", str(query_obj))
+        self.assertEqual(query_params, ("a", "1", "b", "1", "c", "1", 10))
