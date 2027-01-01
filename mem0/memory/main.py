@@ -1114,92 +1114,110 @@ class Memory(MemoryBase):
                         global_entities[key] = [entity_type, entity_text, {memory_id}]
 
             if global_entities:
-                ordered_keys = list(global_entities.keys())
-                entity_texts = [global_entities[k][1] for k in ordered_keys]
+                exact_matches = self._existing_entities_by_text(search_filters)
+                unresolved_keys = []
 
-                # 7b: Single batch embed for all unique entities
-                try:
-                    entity_embeddings = self.embedding_model.embed_batch(entity_texts, "add")
-                except Exception:
-                    # Fallback: embed individually, use None for failures
-                    entity_embeddings = []
-                    for t in entity_texts:
+                for key, (entity_type, entity_text, memory_ids) in global_entities.items():
+                    exact_match = exact_matches.get(key)
+                    if exact_match:
+                        payload = exact_match.payload or {}
+                        linked = set(payload.get("linked_memory_ids", []))
+                        linked |= memory_ids
+                        payload["linked_memory_ids"] = sorted(linked)
                         try:
-                            entity_embeddings.append(self.embedding_model.embed(t, "add"))
-                        except Exception:
-                            entity_embeddings.append(None)
-
-
-                if len(entity_embeddings) != len(ordered_keys):
-                    logger.warning(
-                        "embed_batch returned %d vectors for %d entity texts — "
-                        "padding/truncating to avoid dropping entity links",
-                        len(entity_embeddings),
-                        len(ordered_keys),
-                    )
-                    entity_embeddings = list(entity_embeddings[: len(ordered_keys)])
-                    entity_embeddings += [None] * (len(ordered_keys) - len(entity_embeddings))
-
-                # Filter out entities with failed embeddings
-                valid = [(i, k) for i, k in enumerate(ordered_keys) if entity_embeddings[i] is not None]
-                if valid:
-                    valid_indices, valid_keys = zip(*valid)
-                    valid_vectors = [entity_embeddings[i] for i in valid_indices]
-                    exact_matches = self._existing_entities_by_text(search_filters)
-
-                    # 7c: Batch search for existing entities
-                    valid_texts = [global_entities[k][1] for k in valid_keys]
-                    existing_matches = self.entity_store.search_batch(
-                        queries=valid_texts,
-                        vectors_list=valid_vectors,
-                        top_k=1,
-                        filters=search_filters,
-                    )
-
-                    # 7d: Separate into inserts vs updates
-                    to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
-                    for j, key in enumerate(valid_keys):
-                        entity_type, entity_text, memory_ids = global_entities[key]
-                        matches = existing_matches[j] if j < len(existing_matches) else []
-                        exact_match = exact_matches.get(key)
-
-                        semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
-                        match = exact_match or semantic_match
-                        if match:
-                            # Update existing entity
-                            payload = match.payload or {}
-                            linked = set(payload.get("linked_memory_ids", []))
-                            linked |= memory_ids
-                            payload["linked_memory_ids"] = sorted(linked)
-                            try:
-                                self.entity_store.update(
-                                    vector_id=match.id,
-                                    vector=None,
-                                    payload=payload,
-                                )
-                            except Exception as e:
-                                logger.debug(f"Entity update failed for '{entity_text}': {e}")
-                        else:
-                            # New entity — collect for batch insert
-                            to_insert_vectors.append(valid_vectors[j])
-                            to_insert_ids.append(str(uuid.uuid4()))
-                            to_insert_payloads.append({
-                                "data": entity_text,
-                                "entity_type": entity_type,
-                                "linked_memory_ids": sorted(memory_ids),
-                                **search_filters,
-                            })
-
-                    # 7e: Single batch insert for all new entities
-                    if to_insert_vectors:
-                        try:
-                            self.entity_store.insert(
-                                vectors=to_insert_vectors,
-                                ids=to_insert_ids,
-                                payloads=to_insert_payloads,
+                            self.entity_store.update(
+                                vector_id=exact_match.id,
+                                vector=None,
+                                payload=payload,
                             )
                         except Exception as e:
-                            logger.warning(f"Batch entity insert failed: {e}")
+                            logger.debug(f"Entity update failed for '{entity_text}': {e}")
+                    else:
+                        unresolved_keys.append(key)
+
+                if unresolved_keys:
+                    ordered_keys = unresolved_keys
+                    entity_texts = [global_entities[k][1] for k in ordered_keys]
+
+                    # 7b: Single batch embed for unresolved entities
+                    try:
+                        entity_embeddings = self.embedding_model.embed_batch(entity_texts, "add")
+                    except Exception:
+                        # Fallback: embed individually, use None for failures
+                        entity_embeddings = []
+                        for t in entity_texts:
+                            try:
+                                entity_embeddings.append(self.embedding_model.embed(t, "add"))
+                            except Exception:
+                                entity_embeddings.append(None)
+
+                    if len(entity_embeddings) != len(ordered_keys):
+                        logger.warning(
+                            "embed_batch returned %d vectors for %d entity texts — "
+                            "padding/truncating to avoid dropping entity links",
+                            len(entity_embeddings),
+                            len(ordered_keys),
+                        )
+                        entity_embeddings = list(entity_embeddings[: len(ordered_keys)])
+                        entity_embeddings += [None] * (len(ordered_keys) - len(entity_embeddings))
+
+                    # Filter out entities with failed embeddings
+                    valid = [(i, k) for i, k in enumerate(ordered_keys) if entity_embeddings[i] is not None]
+                    if valid:
+                        valid_indices, valid_keys = zip(*valid)
+                        valid_vectors = [entity_embeddings[i] for i in valid_indices]
+
+                        # 7c: Batch search for existing entities
+                        valid_texts = [global_entities[k][1] for k in valid_keys]
+                        existing_matches = self.entity_store.search_batch(
+                            queries=valid_texts,
+                            vectors_list=valid_vectors,
+                            top_k=1,
+                            filters=search_filters,
+                        )
+
+                        # 7d: Separate into inserts vs updates
+                        to_insert_vectors, to_insert_ids, to_insert_payloads = [], [], []
+                        for j, key in enumerate(valid_keys):
+                            entity_type, entity_text, memory_ids = global_entities[key]
+                            matches = existing_matches[j] if j < len(existing_matches) else []
+
+                            semantic_match = matches[0] if matches and matches[0].score >= 0.95 else None
+                            if semantic_match:
+                                # Update existing entity
+                                payload = semantic_match.payload or {}
+                                linked = set(payload.get("linked_memory_ids", []))
+                                linked |= memory_ids
+                                payload["linked_memory_ids"] = sorted(linked)
+                                try:
+                                    self.entity_store.update(
+                                        vector_id=semantic_match.id,
+                                        vector=None,
+                                        payload=payload,
+                                    )
+                                except Exception as e:
+                                    logger.debug(f"Entity update failed for '{entity_text}': {e}")
+                            else:
+                                # New entity — collect for batch insert
+                                to_insert_vectors.append(valid_vectors[j])
+                                to_insert_ids.append(str(uuid.uuid4()))
+                                to_insert_payloads.append({
+                                    "data": entity_text,
+                                    "entity_type": entity_type,
+                                    "linked_memory_ids": sorted(memory_ids),
+                                    **search_filters,
+                                })
+
+                        # 7e: Single batch insert for all new entities
+                        if to_insert_vectors:
+                            try:
+                                self.entity_store.insert(
+                                    vectors=to_insert_vectors,
+                                    ids=to_insert_ids,
+                                    payloads=to_insert_payloads,
+                                )
+                            except Exception as e:
+                                logger.warning(f"Batch entity insert failed: {e}")
         except Exception as e:
             logger.warning(f"Batch entity linking failed: {e}")
 
