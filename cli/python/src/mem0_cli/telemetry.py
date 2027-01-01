@@ -35,16 +35,15 @@ def _get_or_create_anonymous_id() -> str:
     repeat runs on the same machine share one PostHog identity instead of
     collapsing into a single shared fallback string.
     """
-    from mem0_cli.config import load_config, save_config
+    from mem0_cli.config import load_config, update_cached_metadata
 
     config = load_config()
     if config.telemetry.anonymous_id:
         return config.telemetry.anonymous_id
 
     new_id = f"cli-anon-{uuid.uuid4().hex}"
-    config.telemetry.anonymous_id = new_id
     with contextlib.suppress(Exception):
-        save_config(config)
+        update_cached_metadata(anonymous_id=new_id)
     return new_id
 
 
@@ -86,7 +85,7 @@ def capture_event(
 
     try:
         from mem0_cli import __version__
-        from mem0_cli.config import CONFIG_FILE, load_config, save_config
+        from mem0_cli.config import CONFIG_FILE, load_config, update_cached_metadata
 
         config = load_config()
         distinct_id = pre_resolved_email or _get_distinct_id()
@@ -104,7 +103,7 @@ def capture_event(
             anon_id_to_alias = config.telemetry.anonymous_id
             config.telemetry.anonymous_id = ""
             with contextlib.suppress(Exception):
-                save_config(config)
+                update_cached_metadata(anonymous_id="")
 
         # M4: every cli.* event carries agent_mode based on the config flag
         # (unclaimed Agent Mode key). This is the growth-doc property used to

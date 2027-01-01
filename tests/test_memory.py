@@ -961,7 +961,9 @@ async def test_async_delete_all_continues_on_partial_failure(mock_sqlite, mock_l
     """async delete_all must not abort when a single memory fails to delete.
 
     Without return_exceptions=True, asyncio.gather raises on the first error
-    and cancels remaining tasks, leaving a partial deletion.
+    and cancels remaining tasks, leaving a partial deletion. Once the remaining
+    deletes are done, the partial failure is reported instead of a success
+    message (#8079).
     """
     mock_embedder_factory.return_value = MagicMock()
     mock_vector_store = MagicMock()
@@ -995,9 +997,14 @@ async def test_async_delete_all_continues_on_partial_failure(mock_sqlite, mock_l
 
     mock_vector_store.get.side_effect = _get_side_effect
 
-    result = await memory.delete_all(user_id="test-user")
+    from mem0.exceptions import VectorStoreError
 
-    assert result == {"message": "Memories deleted successfully!"}
+    with pytest.raises(VectorStoreError) as exc_info:
+        await memory.delete_all(user_id="test-user")
+
+    assert exc_info.value.details["deleted_count"] == 2
+    assert exc_info.value.details["failed_count"] == 1
+    assert "simulated store failure" in exc_info.value.details["errors"][0]
     assert mock_vector_store.delete.call_count == 2
     assert mock_vector_store.list.call_args_list[0].kwargs == {
         "filters": {"user_id": "test-user"},

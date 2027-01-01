@@ -57,3 +57,21 @@ describe("captureEvent", () => {
     expect(child.unref).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("shouldAutoCaptureCommand", () => {
+  it("skips whoami, which is documented as making no network call", async () => {
+    const { shouldAutoCaptureCommand } = await import("../src/telemetry.js");
+    expect(shouldAutoCaptureCommand("whoami")).toBe(false);
+  });
+
+  it("skips init, which fires its own telemetry", async () => {
+    const { shouldAutoCaptureCommand } = await import("../src/telemetry.js");
+    expect(shouldAutoCaptureCommand("init")).toBe(false);
+  });
+
+  it("still captures other commands", async () => {
+    const { shouldAutoCaptureCommand } = await import("../src/telemetry.js");
+    expect(shouldAutoCaptureCommand("add")).toBe(true);
+    expect(shouldAutoCaptureCommand("config.show")).toBe(true);
+  });
+});

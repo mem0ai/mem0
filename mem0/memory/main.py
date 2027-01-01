@@ -3641,12 +3641,23 @@ class AsyncMemory(MemoryBase):
         if self._entity_store is not None:
             await self._bulk_clear_entity_store(filters)
 
+        logger.info(f"Deleted {deleted_count} memories")
+
         if errors:
+            # Report partial failure instead of the success message, like the sync
+            # delete_all, which raises on the first failed delete.
             logger.warning("Failed to delete %d memories", len(errors))
             for err in errors:
                 logger.warning("Delete error: %s", err)
-
-        logger.info(f"Deleted {deleted_count} memories")
+            raise VectorStoreError(
+                message=f"delete_all deleted {deleted_count} memories but failed to delete {len(errors)}.",
+                details={
+                    "deleted_count": deleted_count,
+                    "failed_count": len(errors),
+                    "errors": [str(err) for err in errors],
+                },
+                suggestion="Retry delete_all with the same filters to remove the remaining memories.",
+            ) from errors[0]
 
         decay_usage_notice = detect_decay_usage_from_delete_all(deleted_count)
         if decay_usage_notice:
