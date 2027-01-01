@@ -1,4 +1,5 @@
 import inspect
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -73,3 +74,44 @@ async def test_async_connect_error_raises_network_error():
     with pytest.raises(NetworkError) as exc_info:
         await async_fn()
     assert exc_info.value.error_code == "NET_CONNECT"
+
+
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("120", 120),
+        ("Thu, 03 Dec 2026 00:02:00 GMT", 120),
+        ("Thu Dec  3 00:02:00 2026", 120),
+        ("Thu, 03 Dec 2026 00:00:00 GMT", 0),
+        ("not a date", None),
+        ("Thu, 03 Dec 999999999999 00:02:00 GMT", None),
+    ],
+)
+def test_retry_after_is_reported_as_seconds(monkeypatch, header, expected):
+    fixed_now = datetime(2026, 12, 3, 0, 0, 0, 250000, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now
+
+    monkeypatch.setattr("mem0.client.utils.datetime", Clock)
+
+    @api_error_handler
+    def sync_fn():
+        request = httpx.Request("GET", "https://api.mem0.ai/v1/memories")
+        response = httpx.Response(
+            429,
+            request=request,
+            text="Rate limited",
+            headers={"Retry-After": header},
+        )
+        raise httpx.HTTPStatusError("429", request=request, response=response)
+
+    with pytest.raises(RateLimitError) as exc_info:
+        sync_fn()
+
+    if expected is None:
+        assert "retry_after" not in exc_info.value.debug_info
+    else:
+        assert exc_info.value.debug_info["retry_after"] == expected
