@@ -68,7 +68,7 @@ def _merge_config(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, An
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key] = _merge_config(merged[key], value)
         else:
-            merged[key] = value
+            merged[key] = deepcopy(value)
 
     return merged
 
@@ -76,19 +76,22 @@ def _merge_config(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, An
 def initialize_state(default_config: Dict[str, Any]) -> None:
     global _current_config, _memory_instance
     with _state_lock:
-        _current_config = deepcopy(default_config)
+        next_config = deepcopy(default_config)
         overrides = _load_overrides()
         if overrides:
-            _current_config = _merge_config(_current_config, overrides)
-        _memory_instance = Memory.from_config(_current_config)
+            next_config = _merge_config(next_config, overrides)
+        next_memory = Memory.from_config(deepcopy(next_config))
+        _current_config = next_config
+        _memory_instance = next_memory
 
 
 def update_config(updates: Dict[str, Any]) -> Dict[str, Any]:
     global _current_config, _memory_instance
     with _state_lock:
         next_config = _merge_config(_current_config, updates)
+        next_memory = Memory.from_config(deepcopy(next_config))
         _current_config = next_config
-        _memory_instance = Memory.from_config(next_config)
+        _memory_instance = next_memory
         overrides = _load_overrides()
         overrides = _merge_config(overrides, updates)
         _save_overrides(overrides)
