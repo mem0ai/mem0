@@ -92,7 +92,7 @@ class LlmFactory:
             config = config_class(**config)
         elif isinstance(config, BaseLlmConfig):
             # Convert base config to provider-specific config if needed
-            if config_class != BaseLlmConfig:
+            if config_class != BaseLlmConfig and not isinstance(config, config_class):
                 # Convert to provider-specific config
                 config_dict = {
                     "model": config.model,
