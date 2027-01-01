@@ -92,6 +92,7 @@ export default function EntitiesPage() {
           size="icon"
           onClick={() => setEntityToDelete(row)}
           className="size-7"
+          aria-label={`Delete entity ${row.id}`}
         >
           <Trash2 className="size-3.5 text-onSurface-danger-primary" />
         </Button>

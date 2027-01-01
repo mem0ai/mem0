@@ -125,7 +125,9 @@ export default function ConfigurationPage() {
         <CardContent className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-xs">Provider</Label>
+              <Label className="text-xs" htmlFor="llm-provider">
+                Provider
+              </Label>
               <Select
                 value={llmProvider}
                 onValueChange={(value) => {
@@ -134,7 +136,7 @@ export default function ConfigurationPage() {
                 }}
                 disabled={!isAdmin || !providers}
               >
-                <SelectTrigger>
+                <SelectTrigger id="llm-provider">
                   <SelectValue placeholder="Select provider" />
                 </SelectTrigger>
                 <SelectContent>
@@ -176,13 +178,15 @@ export default function ConfigurationPage() {
         <CardContent className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-xs">Provider</Label>
+              <Label className="text-xs" htmlFor="embedder-provider">
+                Provider
+              </Label>
               <Select
                 value={embedderProvider}
                 onValueChange={setEmbedderProvider}
                 disabled={!isAdmin || !providers}
               >
-                <SelectTrigger>
+                <SelectTrigger id="embedder-provider">
                   <SelectValue placeholder="Select provider" />
                 </SelectTrigger>
                 <SelectContent>

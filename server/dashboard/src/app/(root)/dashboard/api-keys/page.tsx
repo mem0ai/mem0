@@ -120,6 +120,7 @@ export default function ApiKeysPage() {
           size="icon"
           onClick={() => setKeyToRevoke(row)}
           className="size-7"
+          aria-label={`Revoke API key ${row.label || row.id}`}
         >
           <Trash2 className="size-3.5 text-onSurface-danger-primary" />
         </Button>
