@@ -4,8 +4,6 @@ from typing import List, Optional, Union
 
 import httpx
 
-import mem0
-
 try:
     import litellm
 except ImportError as e:
@@ -163,23 +161,26 @@ class Completions:
         # Currently, only pass the last 6 messages to the search API to prevent long query
         message_input = [f"{message['role']}: {message['content']}" for message in messages][-6:]
         # TODO: Make it better by summarizing the past conversation
+        # search() takes the entity scope inside filters and rejects top-level user_id, agent_id
+        # and run_id, so merge the requested ids into the caller's filters.
+        search_filters = dict(filters or {})
+        for key, value in (("user_id", user_id), ("agent_id", agent_id), ("run_id", run_id)):
+            if value is not None:
+                search_filters.setdefault(key, value)
         return self.mem0_client.search(
             query="\n".join(message_input),
-            user_id=user_id,
-            agent_id=agent_id,
-            run_id=run_id,
-            filters=filters,
+            filters=search_filters or None,
             top_k=top_k,
         )
 
     def _format_query_with_memories(self, messages, relevant_memories):
-        # Check if self.mem0_client is an instance of Memory or MemoryClient
-
+        # Both Memory and MemoryClient answer with {"results": [...]}; older list payloads still work.
         entities = []
-        if isinstance(self.mem0_client, mem0.memory.main.Memory):
-            memories_text = "\n".join(memory["memory"] for memory in relevant_memories["results"])
-            if relevant_memories.get("relations"):
-                entities = [entity for entity in relevant_memories["relations"]]
-        elif isinstance(self.mem0_client, mem0.client.main.MemoryClient):
-            memories_text = "\n".join(memory["memory"] for memory in relevant_memories)
+        if isinstance(relevant_memories, dict):
+            results = relevant_memories.get("results") or []
+            entities = list(relevant_memories.get("relations") or [])
+        else:
+            results = relevant_memories or []
+
+        memories_text = "\n".join(memory["memory"] for memory in results)
         return f"- Relevant Memories/Facts: {memories_text}\n\n- Entities: {entities}\n\n- User Question: {messages[-1]['content']}"

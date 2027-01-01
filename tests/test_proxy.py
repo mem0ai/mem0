@@ -102,7 +102,10 @@ def test_completions_create_keeps_filters_out_of_add(mock_memory_client, mock_li
 
     assert "filters" not in mock_memory_client.add.call_args.kwargs
     assert mock_memory_client.add.call_args.kwargs["user_id"] == "test_user"
-    assert mock_memory_client.search.call_args.kwargs["filters"] == {"categories": {"in": ["travel"]}}
+    assert mock_memory_client.search.call_args.kwargs["filters"] == {
+        "categories": {"in": ["travel"]},
+        "user_id": "test_user",
+    }
 
 
 def test_completions_create_with_system_message(mock_memory_client, mock_litellm):
@@ -177,3 +180,49 @@ def test_missing_litellm_raises_actionable_import_error(monkeypatch):
 
     with pytest.raises(ImportError, match="pip install litellm"):
         importlib.import_module("mem0.proxy.main")
+
+def test_completions_create_puts_entity_ids_in_search_filters(mock_memory_client, mock_litellm):
+    """search() rejects top-level entity ids, so the proxy has to pass them inside filters."""
+    completions = Completions(mock_memory_client)
+    mock_memory_client.search.return_value = {"results": []}
+    mock_litellm.supports_function_calling.return_value = True
+
+    with patch("mem0.proxy.main.threading.Thread") as mock_thread:
+        mock_thread.side_effect = lambda target, daemon: Mock(start=target)
+        completions.create(
+            model="gpt-4.1-nano-2025-04-14",
+            messages=[{"role": "user", "content": "Hello"}],
+            user_id="test_user",
+            agent_id="test_agent",
+            run_id="test_run",
+        )
+
+    search_kwargs = mock_memory_client.search.call_args.kwargs
+    assert search_kwargs["filters"] == {
+        "user_id": "test_user",
+        "agent_id": "test_agent",
+        "run_id": "test_run",
+    }
+    assert not {"user_id", "agent_id", "run_id"} & set(search_kwargs)
+
+
+def test_completions_create_reads_the_results_payload(mock_memory_client, mock_litellm):
+    """Both clients answer with {"results": [...]}, and that payload has to reach the prompt."""
+    completions = Completions(mock_memory_client)
+    mock_memory_client.search.return_value = {
+        "results": [{"id": "1", "memory": "Likes window seats", "score": 0.9}],
+        "relations": [{"source": "sam", "relationship": "likes", "target": "window seats"}],
+    }
+    mock_litellm.supports_function_calling.return_value = True
+
+    with patch("mem0.proxy.main.threading.Thread") as mock_thread:
+        mock_thread.side_effect = lambda target, daemon: Mock(start=target)
+        completions.create(
+            model="gpt-4.1-nano-2025-04-14",
+            messages=[{"role": "user", "content": "Where do I like to sit?"}],
+            user_id="test_user",
+        )
+
+    prompt = mock_litellm.completion.call_args.kwargs["messages"][-1]["content"]
+    assert "Likes window seats" in prompt
+    assert "window seats" in prompt
