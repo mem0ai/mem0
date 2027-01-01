@@ -554,3 +554,24 @@ class TestAnthropicConverseContentParsing:
         llm = _make_llm("anthropic.claude-3-5-sonnet-20240620-v1:0", mock_boto3)
 
         assert llm.generate_response(MESSAGES) == "object answer"
+
+
+class TestListAvailableModels:
+    def test_unknown_provider_does_not_drop_catalog(self):
+        summaries = [
+            {"modelId": "anthropic.claude-3-5-sonnet-20240620-v1:0", "providerName": "Anthropic"},
+            {"modelId": "qwen.qwen3-32b-v1:0", "providerName": "Qwen"},
+            {"modelId": "acme.widget-v1:0"},
+        ]
+        with patch("mem0.llms.aws_bedrock.boto3") as mock_b3:
+            bedrock_client = MagicMock()
+            bedrock_client.list_foundation_models.return_value = {"modelSummaries": summaries}
+            mock_b3.client.return_value = bedrock_client
+            llm = AWSBedrockLLM(
+                AWSBedrockConfig(model="anthropic.claude-3-5-sonnet-20240620-v1:0", aws_region="us-east-1")
+            )
+
+            result = llm.list_available_models()
+
+        assert [model["model_id"] for model in result] == [summary["modelId"] for summary in summaries]
+        assert [model["provider"] for model in result] == ["anthropic", "qwen", "acme"]
