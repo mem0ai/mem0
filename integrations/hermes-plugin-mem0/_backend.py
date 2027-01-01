@@ -14,6 +14,30 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+_DEFAULT_CUSTOM_INSTRUCTIONS = (
+    "Do not store meta-facts about managing the memory store itself, such as "
+    "deleting, listing, searching, updating, deduplicating, or purging memories "
+    "(for example, 'User deleted a memory' or 'User asked to forget X'). "
+    "Only extract durable facts, preferences, decisions, and context about the user."
+)
+
+
+def _resolve_custom_instructions(oss_config: dict) -> str | None:
+    """Combine default management-action filtering with any operator custom instructions.
+
+    Passing an explicit empty string disables the default instruction completely.
+    """
+    if "custom_instructions" not in oss_config or oss_config["custom_instructions"] is None:
+        return _DEFAULT_CUSTOM_INSTRUCTIONS
+    raw = oss_config["custom_instructions"]
+    if not isinstance(raw, str):
+        raise ValueError("oss.custom_instructions must be a string")
+    user_instructions = raw.strip()
+    if not user_instructions:
+        return None
+    return f"{_DEFAULT_CUSTOM_INSTRUCTIONS}\n\n{user_instructions}"
+
+
 def _add_kwargs(user_id: str, agent_id: str, infer: bool, metadata: dict | None) -> dict[str, Any]:
     return {"user_id": user_id, "agent_id": agent_id, "infer": infer, **({"metadata": metadata} if metadata else {})}
 
@@ -152,6 +176,7 @@ class OSSBackend(Mem0Backend):
         self._owner = None
         self._lock = nullcontext()
         self._closed = False
+        custom_instructions = _resolve_custom_instructions(oss_config)
 
         def _provider_block(name: str, registry: dict) -> dict:
             """Copy of oss_config[name] with the legacy ``api_base`` key mapped to the provider's canonical base-URL key."""
@@ -192,6 +217,8 @@ class OSSBackend(Mem0Backend):
                 self._local_path = vs_config["path"] = os.path.realpath(os.path.expanduser(path))
         vector_store["config"] = vs_config
         config = {"vector_store": vector_store, "llm": _provider_block("llm", LLM_PROVIDERS), "embedder": _provider_block("embedder", EMBEDDER_PROVIDERS), "version": "v1.1"}
+        if custom_instructions:
+            config["custom_instructions"] = custom_instructions
         if self._local_path:
             from hermes_constants import get_hermes_home
             profile = os.path.realpath(get_hermes_home())

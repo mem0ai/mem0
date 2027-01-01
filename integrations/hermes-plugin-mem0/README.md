@@ -77,7 +77,7 @@ Settings live in `$HERMES_HOME/mem0.json`; the default Hermes home is `~/.hermes
 | `agent_id` | `hermes` | Agent identifier attached to writes |
 | `rerank` | `false` | Platform reranking for automatic recall and tool searches that omit `rerank` |
 | `sync_max_chars` | `450` | Maximum characters per user/assistant message sent for automatic extraction |
-| `oss` | `{}` | OSS LLM, embedder, and vector-store configuration written by setup |
+| `oss` | `{}` | OSS LLM, embedder, and vector-store configuration written by setup. Supports optional `custom_instructions` (appended to the built-in rule that skips memory-management meta-actions; set to `""` to disable that default) |
 
 `MEM0_MODE`, `MEM0_HOST`, `MEM0_USER_ID`, and `MEM0_AGENT_ID` provide environment defaults; non-empty file settings override them. `MEM0_API_KEY` supplies the Cloud or server key when `api_key` is not set in the file.
 
