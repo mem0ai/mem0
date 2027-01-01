@@ -995,6 +995,22 @@ class Memory(MemoryBase):
         try:
             mem_embeddings_list = self.embedding_model.embed_batch(mem_texts, "add")
             embed_map = dict(zip(mem_texts, mem_embeddings_list))
+            if len(mem_embeddings_list) != len(mem_texts):
+                # Same guard as the entity-embedding path (Phase 7b): a batch
+                # that under- or over-produces must not silently truncate
+                # memories via zip(). Fall back to individual embeds for the
+                # texts the batch missed.
+                logger.warning(
+                    "embed_batch returned %d vectors for %d memory texts — "
+                    "recovering the missing ones with individual embeds",
+                    len(mem_embeddings_list),
+                    len(mem_texts),
+                )
+                for text in mem_texts[len(mem_embeddings_list):]:
+                    try:
+                        embed_map[text] = self.embedding_model.embed(text, "add")
+                    except Exception as e:
+                        logger.warning("Failed to embed memory text after batch mismatch: %s", e)
         except Exception:
             # Fallback: embed individually
             embed_map = {}
@@ -2678,6 +2694,22 @@ class AsyncMemory(MemoryBase):
         try:
             mem_embeddings_list = await asyncio.to_thread(self.embedding_model.embed_batch, mem_texts, "add")
             embed_map = dict(zip(mem_texts, mem_embeddings_list))
+            if len(mem_embeddings_list) != len(mem_texts):
+                # Same guard as the entity-embedding path (Phase 7b): a batch
+                # that under- or over-produces must not silently truncate
+                # memories via zip(). Fall back to individual embeds for the
+                # texts the batch missed.
+                logger.warning(
+                    "embed_batch returned %d vectors for %d memory texts — "
+                    "recovering the missing ones with individual embeds",
+                    len(mem_embeddings_list),
+                    len(mem_texts),
+                )
+                for text in mem_texts[len(mem_embeddings_list):]:
+                    try:
+                        embed_map[text] = await asyncio.to_thread(self.embedding_model.embed, text, "add")
+                    except Exception as e:
+                        logger.warning("Failed to embed memory text after batch mismatch (async): %s", e)
         except Exception:
             embed_map = {}
             for text in mem_texts:
