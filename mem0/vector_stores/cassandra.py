@@ -251,6 +251,7 @@ class CassandraDB(VectorStoreBase):
 
             # Calculate cosine similarity in Python
             query_vec = np.array(vectors)
+            query_norm = None
             scored_results = []
 
             for row in rows:
@@ -259,7 +260,9 @@ class CassandraDB(VectorStoreBase):
 
                 vec = np.array(row.vector)
 
-                similarity = float(np.dot(query_vec, vec) / (np.linalg.norm(query_vec) * np.linalg.norm(vec)))
+                if query_norm is None:
+                    query_norm = np.linalg.norm(query_vec)
+                similarity = float(np.dot(query_vec, vec) / (query_norm * np.linalg.norm(vec)))
 
                 # Apply filters if provided
                 if filters:
