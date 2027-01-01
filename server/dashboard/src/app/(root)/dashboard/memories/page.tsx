@@ -268,7 +268,7 @@ export default function MemoriesPage() {
         onClose={() => setMemoryToDelete(null)}
         onConfirm={handleDelete}
         title="Delete memory"
-        description="This memory will be permanently removed. This cannot be undone."
+        description="This memory will be removed from active memory. Its previous text remains in local change history."
         itemName={memoryToDelete?.id ?? ""}
         confirmButtonText="Delete"
       />

@@ -55,7 +55,8 @@ Teardown:
 # Stop the stack
 cd server && make down
 
-# Wipe all data (including the Postgres volume)
+# Wipe Docker volumes and the host-mounted history database and telemetry state.
+# This asks for confirmation before deleting data.
 cd server && make clean
 ```
 

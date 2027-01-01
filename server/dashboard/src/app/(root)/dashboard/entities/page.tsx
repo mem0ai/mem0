@@ -125,7 +125,7 @@ export default function EntitiesPage() {
         onClose={() => setEntityToDelete(null)}
         onConfirm={handleDelete}
         title="Delete entity"
-        description="All memories associated with this entity will be permanently removed. This cannot be undone."
+        description="All memories associated with this entity will be removed from active memory. Their previous text remains in local change history."
         itemName={entityToDelete?.id ?? ""}
         confirmButtonText="Delete"
       />
