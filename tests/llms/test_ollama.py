@@ -29,9 +29,26 @@ def test_generate_response_without_tools(mock_ollama_client):
     response = llm.generate_response(messages)
 
     mock_ollama_client.chat.assert_called_once_with(
-        model="llama3.1:70b", messages=messages, options={"temperature": 0.7, "num_predict": 100, "top_p": 1.0}
+        model="llama3.1:70b",
+        messages=messages,
+        options={"temperature": 0.7, "num_predict": 100, "top_p": 1.0, "top_k": 1},
     )
     assert response == "I'm doing well, thank you for asking!"
+
+
+@pytest.mark.parametrize("top_k", [42, 0, None])
+def test_generate_response_forwards_top_k(mock_ollama_client, top_k):
+    config = OllamaConfig(model="llama3.1:70b", top_k=top_k)
+    llm = OllamaLLM(config)
+    mock_ollama_client.chat.return_value = {"message": {"content": "ok"}}
+
+    llm.generate_response([{"role": "user", "content": "Hi"}])
+
+    options = mock_ollama_client.chat.call_args.kwargs["options"]
+    if top_k is None:
+        assert "top_k" not in options
+    else:
+        assert options["top_k"] == top_k
 
 
 def test_generate_response_with_tools_passes_tools_to_client(mock_ollama_client):
