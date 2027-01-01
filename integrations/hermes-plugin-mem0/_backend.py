@@ -28,7 +28,7 @@ class Mem0Backend(ABC):
     update()/delete() are template methods: subclasses implement raw ``_update``/``_delete``."""
 
     @abstractmethod
-    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False) -> list[dict]: ...
+    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False, hybrid: bool = False) -> list[dict]: ...
     @abstractmethod
     def add(self, messages: list, *, user_id: str, agent_id: str, infer: bool = False, metadata: dict | None = None) -> dict: ...
     @abstractmethod
@@ -57,7 +57,8 @@ class PlatformBackend(Mem0Backend):
         from mem0 import MemoryClient
         self._client = MemoryClient(api_key=api_key)
 
-    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False) -> list[dict]:
+    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False, hybrid: bool = False) -> list[dict]:
+        # rerank and hybrid are platform-only; the cloud API handles reranking.
         return _unwrap_results(self._client.search(query, filters=filters, top_k=top_k, rerank=rerank))
 
     def add(self, messages: list, *, user_id: str, agent_id: str, infer: bool = False, metadata: dict | None = None) -> dict:
@@ -90,8 +91,8 @@ class SelfHostedBackend(Mem0Backend):
         resp.raise_for_status()
         return resp.json() if resp.content else {}
 
-    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False) -> list[dict]:
-        # rerank is platform-only; the self-hosted /search ignores it. user_id belongs in filters (top-level is deprecated).
+    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False, hybrid: bool = False) -> list[dict]:
+        # rerank and hybrid are platform-only; the self-hosted /search ignores them.
         return _unwrap_results(self._json("POST", "/search", json={"query": query, "top_k": top_k, **({"filters": filters} if filters else {})}))
 
     def add(self, messages: list, *, user_id: str, agent_id: str, infer: bool = False, metadata: dict | None = None) -> dict:
@@ -284,8 +285,78 @@ class OSSBackend(Mem0Backend):
                 "Existing memories were preserved. Restore the previous embedder or use a new collection_name."
             )
 
-    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False) -> list[dict]:
+    def search(self, query: str, *, filters: dict, top_k: int = 10, rerank: bool = False, hybrid: bool = False) -> list[dict]:
+        if hybrid:
+            try:
+                return self._hybrid_search(query, filters, top_k)
+            except Exception:
+                logger.exception("Hybrid search failed; falling back to pure dense search")
         return _unwrap_results(self._call("search", query, filters=filters, top_k=top_k))
+
+    def _get_all_for_user(self, user_id: str, limit: int = 2000) -> list[dict]:
+        """Return every memory for ``user_id`` (mem0ai 1.x and 2.x ``get_all``)."""
+        if not user_id:
+            return []
+        memory = self._memory
+        result = None
+        for kwargs in (
+            {"filters": {"user_id": user_id}, "top_k": limit},  # mem0ai 2.x
+            {"user_id": user_id, "limit": limit},              # mem0ai 1.x (variant)
+            {"user_id": user_id},                              # mem0ai 1.x
+        ):
+            try:
+                result = memory.get_all(**kwargs)
+                break
+            except TypeError:
+                continue
+        if result is None:
+            return []
+        if isinstance(result, dict):
+            return list(result.get("results", []) or [])
+        if isinstance(result, list):
+            return result
+        return []
+
+    def _hybrid_search(self, query: str, filters: dict, top_k: int) -> list[dict]:
+        """Dense + BM25+ hybrid search over the user's OSS memories.
+
+        Fetches the user's full corpus, rescores it with BM25+, and fuses with
+        the dense results. Silently degrades to the dense results if anything
+        goes wrong (the caller's ``search`` also falls back to dense on error).
+        """
+        user_id = filters.get("user_id") if filters else None
+        dense = _unwrap_results(self._call("search", query, filters=filters, top_k=top_k))
+        try:
+            from ._bm25 import bm25_score_corpus, fuse_dense_and_bm25, tokenize_for_bm25
+        except ImportError:  # pragma: no cover - loaded outside the package
+            from importlib.util import module_from_spec, spec_from_file_location
+            from pathlib import Path
+            bm25_path = Path(__file__).resolve().parent / "_bm25.py"
+            spec = spec_from_file_location("_bm25_standalone", bm25_path)
+            mod = module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            bm25_score_corpus, fuse_dense_and_bm25, tokenize_for_bm25 = (
+                mod.bm25_score_corpus,
+                mod.fuse_dense_and_bm25,
+                mod.tokenize_for_bm25,
+            )
+        try:
+            all_memories = self._get_all_for_user(user_id, limit=2000) if user_id else []
+        except Exception:
+            return dense  # corpus unavailable: fall back to pure dense results
+        query_tokens = tokenize_for_bm25(query)
+        docs = [
+            (mem.get("id"), mem.get("memory", ""))
+            for mem in all_memories
+            if mem.get("id") and mem.get("memory")
+        ]
+        bm25 = dict(bm25_score_corpus(query_tokens, docs))
+        bm25_entries = [
+            {"id": mem.get("id"), "memory": mem.get("memory", ""), "score": float(bm25.get(mem.get("id"), 0.0))}
+            for mem in all_memories
+            if mem.get("id") and bm25.get(mem.get("id"), 0.0) > 0.0
+        ]
+        return fuse_dense_and_bm25(dense, bm25_entries, top_k=top_k)
 
     def add(self, messages: list, *, user_id: str, agent_id: str, infer: bool = False, metadata: dict | None = None) -> dict:
         return self._call("add", messages, **_add_kwargs(user_id, agent_id, infer, metadata))

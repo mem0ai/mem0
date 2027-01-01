@@ -77,9 +77,12 @@ Settings live in `$HERMES_HOME/mem0.json`; the default Hermes home is `~/.hermes
 | `agent_id` | `hermes` | Agent identifier attached to writes |
 | `rerank` | `false` | Platform reranking for automatic recall and tool searches that omit `rerank` |
 | `sync_max_chars` | `450` | Maximum characters per user/assistant message sent for automatic extraction |
+| `hybrid_search` | `false` | Opt-in Dense + BM25+ hybrid search for OSS mode (lexical rescue for flags, error codes, identifiers, CJK) |
 | `oss` | `{}` | OSS LLM, embedder, and vector-store configuration written by setup |
 
 `MEM0_MODE`, `MEM0_HOST`, `MEM0_USER_ID`, and `MEM0_AGENT_ID` provide environment defaults; non-empty file settings override them. `MEM0_API_KEY` supplies the Cloud or server key when `api_key` is not set in the file.
+
+`hybrid_search` is OSS-only and opt-in: when enabled, automatic recall and `mem0_search` fuse dense vector results with a zero-dependency BM25+ lexical pass over the user's corpus, which rescues exact matches (CLI flags, error codes, config keys, file/symbol identifiers, short CJK terms) that pure dense search can miss. Existing OSS collections need no re-indexing, and `hybrid_search: false` (the default) preserves current behaviour exactly.
 
 An explicit `user_id` other than `hermes-user` takes precedence over a gateway's native user ID. Searches use that user identity across sessions; writes attach `agent_id` and `metadata.channel`.
 
