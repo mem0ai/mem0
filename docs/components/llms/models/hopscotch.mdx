@@ -1,0 +1,85 @@
+---
+title: "Hopscotch"
+description: "Use Hopscotch as an OpenAI-compatible LLM router in Mem0 by pointing the existing OpenAI provider at Hopscotch's API."
+---
+
+[Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview) is an OpenAI-compatible LLM router: one API key gives access to 500+ models, billed at each provider's API rate card. Mem0 uses it through the existing `openai` LLM provider — no separate provider class is needed.
+
+<Note>
+  - **Use a fully qualified model id.** Hopscotch model ids name the serving provider, for example `z-ai/glm-5.3` or `anthropic/claude-sonnet-5-5`. Bare model ids are rejected.
+  - **Hopscotch does not serve embeddings.** Configure the `embedder` with another provider (for example OpenAI) in the same config.
+</Note>
+
+## Usage
+
+Set `openai_base_url` in Python or `baseURL` in TypeScript to `https://api.hopscotchlabs.ai/v1`.
+
+<CodeGroup>
+```python Python
+import os
+from mem0 import Memory
+
+os.environ["HOPSCOTCH_API_KEY"] = "your-hopscotch-api-key"
+os.environ["OPENAI_API_KEY"] = "your-openai-api-key"  # for the embedder
+
+config = {
+    "llm": {
+        "provider": "openai",
+        "config": {
+            "model": "z-ai/glm-5.3",  # provider/model as listed by Hopscotch
+            "api_key": os.environ["HOPSCOTCH_API_KEY"],
+            "openai_base_url": "https://api.hopscotchlabs.ai/v1",
+            "max_tokens": 2000,
+        },
+    },
+    # Hopscotch does not serve embeddings; the embedder must use another provider.
+    "embedder": {
+        "provider": "openai",
+        "config": {
+            "model": "text-embedding-3-small",
+            "api_key": os.environ["OPENAI_API_KEY"],
+        },
+    },
+}
+
+m = Memory.from_config(config)
+messages = [
+    {"role": "user", "content": "I live in Toronto and I'm vegetarian."},
+    {"role": "assistant", "content": "Noted!"},
+]
+m.add(messages, user_id="alice")
+```
+
+```typescript TypeScript
+import { Memory } from "mem0ai/oss";
+
+const memory = new Memory({
+  llm: {
+    provider: "openai",
+    config: {
+      model: "z-ai/glm-5.3", // provider/model as listed by Hopscotch
+      apiKey: process.env.HOPSCOTCH_API_KEY || "",
+      baseURL: "https://api.hopscotchlabs.ai/v1",
+      maxTokens: 2000,
+    },
+  },
+  // Hopscotch does not serve embeddings; the embedder must use another provider.
+  embedder: {
+    provider: "openai",
+    config: {
+      model: "text-embedding-3-small",
+      apiKey: process.env.OPENAI_API_KEY || "",
+    },
+  },
+});
+
+await memory.add(
+  [{ role: "user", content: "I live in Toronto and I'm vegetarian." }],
+  { userId: "alice" },
+);
+```
+</CodeGroup>
+
+<Warning>
+  **Unset `OPENROUTER_API_KEY` in the Python SDK when using Hopscotch.** If `OPENROUTER_API_KEY` is present in the environment, Mem0's `OpenAILLM` routes requests to OpenRouter and ignores `openai_base_url`.
+</Warning>
