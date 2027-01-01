@@ -1378,3 +1378,164 @@ async def test_async_update_reports_not_found_when_store_finds_nothing(mocker):
         await memory._update_memory("m1", "new", {"new": [0.1, 0.2, 0.3]})
 
     memory.db.add_history.assert_not_called()
+
+
+class TestExactHashDedup:
+    """Regression tests for #8258: exact md5 hash dedup independent of top-10 retrieval."""
+
+    FACT = "The user prefers plain-language status updates over raw log dumps."
+
+    @staticmethod
+    def _fact_hash() -> str:
+        import hashlib
+
+        return hashlib.md5(TestExactHashDedup.FACT.encode()).hexdigest()
+
+    def test_sync_dedup_when_existing_copy_outside_top_k(self, mocker):
+        memory = _build_memory_instance(mocker, Memory)
+        memory.llm.generate_response.return_value = json.dumps({"memory": [{"text": self.FACT}]})
+        memory.embedding_model.embed_batch = MagicMock(return_value=[[0.1, 0.2, 0.3]])
+        memory.vector_store.search.return_value = []
+        memory.vector_store.list.return_value = (
+            [SimpleNamespace(id="existing-1", payload={"data": self.FACT, "hash": self._fact_hash()})],
+            None,
+        )
+
+        result = memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "status update"}],
+            metadata={"user_id": "u1"},
+            filters={"user_id": "u1"},
+            infer=True,
+        )
+
+        assert result == []
+        memory.vector_store.insert.assert_not_called()
+        memory.vector_store.list.assert_called_once_with(
+            filters={"user_id": "u1", "hash": self._fact_hash()},
+            top_k=1,
+        )
+
+    @pytest.mark.asyncio
+    async def test_async_dedup_when_existing_copy_outside_top_k(self, mocker):
+        memory = _build_memory_instance(mocker, AsyncMemory)
+        memory.llm.generate_response.return_value = json.dumps({"memory": [{"text": self.FACT}]})
+        memory.embedding_model.embed_batch = MagicMock(return_value=[[0.1, 0.2, 0.3]])
+        memory.vector_store.search.return_value = []
+        memory.vector_store.list.return_value = [
+            [SimpleNamespace(id="existing-1", payload={"data": self.FACT, "hash": self._fact_hash()})]
+        ]
+
+        result = await memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "status update"}],
+            metadata={"user_id": "u1"},
+            effective_filters={"user_id": "u1"},
+            infer=True,
+        )
+
+        assert result == []
+        memory.vector_store.insert.assert_not_called()
+        memory.vector_store.list.assert_called_once_with(
+            filters={"user_id": "u1", "hash": self._fact_hash()},
+            top_k=1,
+        )
+
+    def test_hash_lookup_exception_falls_back_gracefully(self, mocker):
+        memory = _build_memory_instance(mocker, Memory)
+        memory.llm.generate_response.return_value = json.dumps({"memory": [{"text": self.FACT}]})
+        memory.embedding_model.embed_batch = MagicMock(return_value=[[0.1, 0.2, 0.3]])
+        memory.vector_store.search.return_value = []
+        memory.vector_store.list.side_effect = RuntimeError("list unsupported")
+
+        result = memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "status update"}],
+            metadata={"user_id": "u1"},
+            filters={"user_id": "u1"},
+            infer=True,
+        )
+
+        assert len(result) == 1
+        assert result[0]["event"] == "ADD"
+        memory.vector_store.insert.assert_called_once()
+
+    def test_qdrant_repro_dedup_outside_top_10_window(self, mocker, tmp_path):
+        import hashlib
+        import uuid
+
+        import numpy as np
+
+        mocker.patch("mem0.memory.main.MEM0_TELEMETRY", False)
+        dim = 8
+        user_id, agent_id = "repro-user", "repro-agent"
+        fact_hash = self._fact_hash()
+
+        def unit(vec):
+            arr = np.asarray(vec, dtype=np.float32)
+            return (arr / np.linalg.norm(arr)).tolist()
+
+        vec_a = unit([1, 0.35, 0, 0, 0, 0, 0, 0])
+        vec_b = unit([0.35, 1, 0, 0, 0, 0, 0, 0])
+        vec_f = unit([0, 0, 1, 0, 0, 0, 0, 0])
+        vec_g = unit([0, 0, 0, 1, 0, 0, 0, 0])
+
+        def fake_embed(text, memory_action=None):
+            if text == self.FACT:
+                return list(vec_f)
+            if "transcript alpha" in text:
+                return list(vec_a)
+            if "transcript beta" in text:
+                return list(vec_b)
+            return list(vec_g)
+
+        embedder = MagicMock()
+        embedder.embed.side_effect = fake_embed
+        embedder.embed_batch.side_effect = lambda texts, action=None: [fake_embed(t, action) for t in texts]
+        llm = MagicMock()
+        llm.generate_response.return_value = json.dumps({"memory": [{"text": self.FACT}]})
+
+        mocker.patch("mem0.utils.factory.EmbedderFactory.create", return_value=embedder)
+        mocker.patch("mem0.utils.factory.LlmFactory.create", return_value=llm)
+
+        memory = Memory.from_config(
+            {
+                "vector_store": {
+                    "provider": "qdrant",
+                    "config": {
+                        "collection_name": "repro_dedup",
+                        "path": str(tmp_path / "qdrant"),
+                        "embedding_model_dims": dim,
+                    },
+                },
+                "history_db_path": str(tmp_path / "history.db"),
+            }
+        )
+
+        rng = np.random.default_rng(7)
+        base = unit(np.asarray(vec_a) + np.asarray(vec_b))
+        now = "2026-11-25T00:00:00+00:00"
+        n_decoys = 12
+        memory.vector_store.insert(
+            vectors=[unit(np.asarray(base) * 4.0 + rng.normal(0, 0.02, dim)) for _ in range(n_decoys)],
+            ids=[str(uuid.uuid4()) for _ in range(n_decoys)],
+            payloads=[
+                {
+                    "data": f"Decoy memory {i}",
+                    "hash": hashlib.md5(f"Decoy memory {i}".encode()).hexdigest(),
+                    "user_id": user_id,
+                    "agent_id": agent_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                for i in range(n_decoys)
+            ],
+        )
+
+        r1 = memory.add([{"role": "user", "content": "Conversation transcript alpha."}], user_id=user_id, agent_id=agent_id, infer=True)
+        r2 = memory.add([{"role": "user", "content": "Conversation transcript beta."}], user_id=user_id, agent_id=agent_id, infer=True)
+
+        assert len(r1["results"]) == 1
+        assert r1["results"][0]["event"] == "ADD"
+        assert r2["results"] == []
+
+        points, _ = memory.vector_store.list(filters={"user_id": user_id, "agent_id": agent_id}, top_k=500)
+        copies = sum(1 for p in points if (p.payload or {}).get("hash") == fact_hash)
+        assert copies == 1
