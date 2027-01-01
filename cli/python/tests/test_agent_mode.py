@@ -92,6 +92,17 @@ class TestArgvPreprocessing:
     plain ``mem0 init`` (interactive wizard).
     """
 
+    def test_agent_flag_passthrough_when_init_appears_as_payload(self, clean_home):
+        # `init` only means the bootstrap subcommand when it sits in the
+        # subcommand position. When it appears as payload — e.g. the text
+        # being added — the global `--agent` flag must still be stripped,
+        # not forwarded to the subcommand.
+        result = _run(["add", "init", "--agent"], home_dir=clean_home)
+        combined = result.stdout + result.stderr
+        assert "No such option: --agent" not in combined, (
+            f"`init` as payload text broke --agent passthrough: {combined!r}"
+        )
+
     def test_init_with_agent_reaches_subcommand(self, clean_home):
         # We can't hit a real backend in unit tests, so we point the CLI at
         # a guaranteed-dead URL and assert the failure is the bootstrap
