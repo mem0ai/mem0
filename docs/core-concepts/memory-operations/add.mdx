@@ -188,6 +188,41 @@ const expiring = memory.add(messages, {
 If you do choose `infer=False`, keep it consistent. Raw inserts skip inference, so a later `infer=True` call with the same content can create a second memory.
 </Warning>
 
+### Replace a document's memories
+
+In the Python OSS SDK, `add(..., infer=True)` can extract facts from a new document revision while facts from the previous revision remain searchable. Use `update(memory_id, text=...)` when you know which single memory to revise. When a document produces multiple memories, save the IDs from `result["results"]` under the document's stable ID and use them to delete the previous revision.
+
+```python
+from mem0 import Memory
+
+m = Memory()
+doc_id = "deployment-runbook"
+metadata = {"doc_id": doc_id}
+
+first = m.add(
+    "Staging deployments use a static relay credential.",
+    user_id="alice",
+    run_id=f"{doc_id}-v1",
+    metadata=metadata,
+)
+memory_ids_by_document = {doc_id: [item["id"] for item in first["results"]]}
+
+for memory_id in memory_ids_by_document[doc_id]:
+    m.delete(memory_id)
+
+second = m.add(
+    "Staging deployments use OIDC federation exclusively.",
+    user_id="alice",
+    run_id=f"{doc_id}-v2",
+    metadata=metadata,
+)
+memory_ids_by_document[doc_id] = [item["id"] for item in second["results"]]
+```
+
+Persist the ID mapping in your application across ingestions and scope it by document owner if different users can share a document ID. Each revision uses a separate `run_id` so extraction has its own conversation context. Search across revisions with `filters={"user_id": "alice"}` to see the active memories.
+
+Deleting first can leave the document without searchable memories if ingestion fails or yields no results. Deletion removes the selected memory from active search. The OSS SDK retains change history and stores inference input messages separately.
+
 ## When Should You Add Memory?
 
 Add memory whenever your agent learns something useful:
