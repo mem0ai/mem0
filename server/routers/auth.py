@@ -203,8 +203,10 @@ def change_password(
     # require_auth resolves the user in its own short-lived session, so `user` is
     # detached from this request's `db`. Load a session-managed copy to mutate.
     db_user = db.get(User, user.id)
-    if db_user is None or not verify_password(body.current_password, db_user.password_hash):
-        raise HTTPException(status_code=401, detail="Current password is incorrect.")
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if not verify_password(body.current_password, db_user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
 
     _require_password_length(body.new_password)
 
