@@ -60,6 +60,10 @@ Mem0 runs out of the box with the defaults below. Override any of them through [
 
 Override any component with [`Memory.from_config`](/open-source/configuration).
 
+<Note>
+  The default SQLite history store is a local file on disk (`~/.mem0/history.db`). It is not shared between processes or replicas, so it is not suitable for horizontally scaled deployments running multiple pods or instances. Keep the history store on a single instance or use a shared database-backed history store when running multiple replicas.
+</Note>
+
 **As a self-hosted server** (the `server/` Docker Compose stack):
 
 | Component | Default |
