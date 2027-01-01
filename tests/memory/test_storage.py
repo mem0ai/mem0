@@ -282,15 +282,15 @@ class TestSQLiteManager:
         mgr.close()
 
     def test_reset_drops_tables(self, temp_db_path):
-        """reset() must drop both history and messages tables."""
+        """reset() must drop the history, messages and extracted_memories tables."""
         mgr = SQLiteManager(temp_db_path)
         mgr.add_history(memory_id="m1", old_memory=None, new_memory="new", event="ADD")
         mgr.save_messages([{"role": "user", "content": "hello", "name": None}], "sess1")
         mgr.reset()
         tables = mgr.connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('history','messages')"
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('history','messages','extracted_memories')"
         ).fetchall()
-        assert tables == [], "both tables should be dropped after reset"
+        assert tables == [], "all tables should be dropped after reset"
         mgr.close()
 
         mgr2 = SQLiteManager(temp_db_path)
@@ -299,3 +299,32 @@ class TestSQLiteManager:
         assert msg_count == 0
         assert hist_count == 0
         mgr2.close()
+
+    def test_recently_extracted_memories(self, temp_db_path):
+        """They are kept for each session, as they read now, and without those deleted since."""
+        mgr = SQLiteManager(temp_db_path)
+        for memory_id, memory in (
+            ("m1", "User works at Volvo"),
+            ("m2", "User lives in Oslo"),
+            ("m3", "User has a dog"),
+        ):
+            mgr.add_history(memory_id, None, memory, "ADD")
+        mgr.save_extracted_memories(
+            [{"id": "m1", "memory": "User works at Volvo"}, {"id": "m2", "memory": "User lives in Oslo"}], "sess1"
+        )
+        mgr.save_extracted_memories([{"id": "m3", "memory": "User has a dog"}], "sess2")
+        assert mgr.get_recently_extracted_memories("sess1") == ["User works at Volvo", "User lives in Oslo"]
+        assert mgr.get_recently_extracted_memories("sess2") == ["User has a dog"]
+        assert mgr.get_recently_extracted_memories("sess3") == []
+
+        mgr.add_history("m1", "User works at Volvo", "User works at Saab", "UPDATE")
+        mgr.add_history("m2", "User lives in Oslo", None, "DELETE", is_deleted=1)
+        assert mgr.get_recently_extracted_memories("sess1") == ["User works at Saab"]
+        mgr.close()
+
+    def test_only_the_last_20_extracted_memories_are_kept(self, temp_db_path):
+        mgr = SQLiteManager(temp_db_path)
+        for n in range(25):
+            mgr.save_extracted_memories([{"id": str(n), "memory": f"Fact {n}"}], "sess1")
+        assert mgr.get_recently_extracted_memories("sess1") == [f"Fact {n}" for n in range(5, 25)]
+        mgr.close()
