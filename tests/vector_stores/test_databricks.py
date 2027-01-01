@@ -276,21 +276,61 @@ def test_update_vector(db_instance_direct, mock_workspace_client):
     db_instance_direct.update(
         vector_id="id-upd",
         vector=[0.4, 0.5, 0.6, 0.7],
-        payload={"custom": "val", "user_id": "skip"},  # user_id should be excluded
+        payload={"data": "val", "custom": "skip", "user_id": "skip"},  # only real, updatable columns
     )
     args, kwargs = mock_workspace_client.statement_execution.execute_statement.call_args
     sql = kwargs.get("statement") or args[0]
     assert "UPDATE" in sql
     assert "embedding = array(0.4, 0.5, 0.6, 0.7)" in sql
-    assert "custom = :payload_custom" in sql
+    assert "memory = :payload_memory" in sql
+    assert "custom" not in sql  # no such column
     assert ":vector_id" in sql
     assert "id-upd" not in sql  # value should be in params, not in SQL
     assert "'val'" not in sql  # value should be in params, not in SQL
     assert "user_id" not in sql  # excluded
     params = kwargs["parameters"]
     param_map = {p.name: p.value for p in params}
-    assert param_map["payload_custom"] == "val"
+    assert param_map["payload_memory"] == "val"
     assert param_map["vector_id"] == "id-upd"
+
+
+# The same kind of payload that Memory._update_memory() sends.
+MEMORY_UPDATE_PAYLOAD = {
+    "data": "I live in Mumbai",
+    "hash": "new-hash",
+    "text_lemmatized": "live mumbai",
+    "user_id": "u1",
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "updated_at": "2026-01-02T00:00:00+00:00",
+}
+
+
+@pytest.mark.parametrize("fixture_name, has_embedding", [("db_instance_delta", False), ("db_instance_direct", True)])
+def test_update_writes_memory_text(request, mock_workspace_client, fixture_name, has_embedding):
+    """The new text goes to the memory column, and only columns that exist are written."""
+    db = request.getfixturevalue(fixture_name)
+    db.update(vector_id="id-1", vector=[0.1, 0.2, 0.3, 0.4], payload=MEMORY_UPDATE_PAYLOAD)
+    kwargs = mock_workspace_client.statement_execution.execute_statement.call_args.kwargs
+    sql = kwargs["statement"]
+    params = {p.name: p.value for p in kwargs["parameters"]}
+    assert params == {
+        "payload_memory": "I live in Mumbai",
+        "payload_hash": "new-hash",
+        "payload_updated_at": "2026-01-02T00:00:00+00:00",
+        "vector_id": "id-1",
+    }
+    assert "memory = :payload_memory" in sql
+    assert "text_lemmatized" not in sql
+    assert ("embedding = " in sql) is has_embedding
+
+
+def test_update_raises_when_statement_fails(db_instance_delta, mock_workspace_client):
+    """A rejected UPDATE must not look like a success."""
+    mock_workspace_client.statement_execution.execute_statement.return_value = _make_exec_response(
+        state="FAILED", error="UNRESOLVED_COLUMN"
+    )
+    with pytest.raises(Exception, match="UNRESOLVED_COLUMN"):
+        db_instance_delta.update(vector_id="id-1", payload={"data": "new text"})
 
 
 # ---------------------- Get Tests ---------------------- #
