@@ -54,9 +54,10 @@ export default function MemoriesPage() {
   );
 
   const totalPages = Math.ceil(memories.length / PAGE_SIZE);
+  const currentPage = Math.min(page, Math.max(totalPages - 1, 0));
   const paginatedMemories = memories.slice(
-    page * PAGE_SIZE,
-    (page + 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+    (currentPage + 1) * PAGE_SIZE,
   );
 
   const handleDelete = async () => {
@@ -165,24 +166,24 @@ export default function MemoriesPage() {
           {totalPages > 1 && (
             <div className="flex items-center justify-between text-sm text-onSurface-default-tertiary">
               <span>
-                {page * PAGE_SIZE + 1}–
-                {Math.min((page + 1) * PAGE_SIZE, memories.length)} of{" "}
+                {currentPage * PAGE_SIZE + 1}–
+                {Math.min((currentPage + 1) * PAGE_SIZE, memories.length)} of{" "}
                 {memories.length}
               </span>
               <div className="flex gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={page === 0}
-                  onClick={() => setPage((p) => p - 1)}
+                  disabled={currentPage === 0}
+                  onClick={() => setPage(currentPage - 1)}
                 >
                   Previous
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={page >= totalPages - 1}
-                  onClick={() => setPage((p) => p + 1)}
+                  disabled={currentPage >= totalPages - 1}
+                  onClick={() => setPage(currentPage + 1)}
                 >
                   Next
                 </Button>
