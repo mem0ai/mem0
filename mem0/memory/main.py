@@ -24,6 +24,7 @@ from mem0.configs.prompts import (
 )
 from mem0.exceptions import LLMError, VectorStoreError
 from mem0.exceptions import ValidationError as Mem0ValidationError
+from mem0.memory.auditor import audit_records, records_from_vector_rows
 from mem0.memory.base import MemoryBase
 from mem0.memory.notices import (
     PERFORMANCE_SLOW_QUERY_THRESHOLD_SECONDS,
@@ -88,6 +89,23 @@ def _vector_store_list_rows(listed):
     if isinstance(listed, (list, tuple)):
         return listed
     return []
+
+
+def _validate_audit_scope(filters):
+    """Validate an audit scope the same way get_all validates filters."""
+    effective_filters = dict(filters) if filters else {}
+    for key in ("user_id", "agent_id", "run_id"):
+        if key in effective_filters:
+            effective_filters[key] = _validate_and_trim_entity_id(effective_filters[key], key)
+    if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
+        raise ValueError("filters must contain at least one of: user_id, agent_id, run_id. Example: filters={'user_id': 'u1'}")
+    return effective_filters
+
+
+def _validate_audit_batch_size(batch_size):
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    return batch_size
 
 
 # Fields that hold runtime auth/connection objects and must be preserved.
@@ -1972,6 +1990,73 @@ class Memory(MemoryBase):
         display_first_run_notice(self, "sync", "history")
         return history
 
+    def audit_consistency(
+        self,
+        *,
+        filters: Optional[Dict[str, Any]] = None,
+        batch_size: int = 500,
+        check_history: bool = True,
+        check_orphaned_history: bool = False,
+    ):
+        """
+        Audit one scope for disagreement between the vector store and history.
+
+        Read-only: nothing is repaired or deleted. The report flags
+        duplicate memory ids, memories with missing or mismatched scope
+        metadata, duplicate logical memories (same scope and content hash
+        under different ids), memories with no history record, and
+        memories whose latest history event is DELETE but which are still
+        present. Memory content is never included in the report.
+
+        Args:
+            filters (dict): Scope to audit; must contain at least one of
+                user_id, agent_id, run_id, as with get_all.
+            batch_size (int): Maximum memories scanned. When the scan
+                reaches it, ``report.truncated`` is True and the report
+                may be partial; re-run per narrower scope to cover more.
+            check_history (bool): Compare against the history database.
+                Disable when history lives in a different deployment than
+                the vector store, where every memory would look orphaned.
+            check_orphaned_history (bool): Also verify every history
+                memory id still exists in the vector store. Off by
+                default: the history table has no scope columns, so this
+                checks all scopes and costs one vector-store get per
+                history id outside the scanned set.
+
+        Returns:
+            AuditReport: ``report.ok``, ``report.summary`` (counts by
+            kind) and ``report.inconsistencies``; ``report.to_dict()``
+            for a JSON-serializable form.
+        """
+        scope = _validate_audit_scope(filters)
+        batch_size = _validate_audit_batch_size(batch_size)
+        rows = _vector_store_list_rows(self.vector_store.list(filters=scope, top_k=batch_size))
+        records = records_from_vector_rows(rows)
+
+        history_state = None
+        if check_history or check_orphaned_history:
+            history_state = self.db.get_history_state()
+
+        orphaned_history_ids = None
+        if check_orphaned_history:
+            scanned_ids = {str(record["id"]) for record in records if record.get("id")}
+            orphaned_history_ids = [
+                memory_id
+                for memory_id, state in history_state.items()
+                if memory_id not in scanned_ids
+                and not state.get("is_deleted")
+                and state.get("event") != "DELETE"
+                and self.vector_store.get(vector_id=memory_id) is None
+            ]
+
+        return audit_records(
+            records,
+            scope=scope,
+            history_state=history_state if check_history else None,
+            orphaned_history_ids=orphaned_history_ids,
+            truncated=len(records) >= batch_size,
+        )
+
     def _create_memory(self, data, existing_embeddings, metadata=None):
         logger.debug(f"Creating memory with {data=}")
         if data in existing_embeddings:
@@ -3669,6 +3754,55 @@ class AsyncMemory(MemoryBase):
         history = await asyncio.to_thread(self.db.get_history, memory_id)
         await display_first_run_notice_async(self, "async", "history")
         return history
+
+    async def audit_consistency(
+        self,
+        *,
+        filters: Optional[Dict[str, Any]] = None,
+        batch_size: int = 500,
+        check_history: bool = True,
+        check_orphaned_history: bool = False,
+    ):
+        """
+        Audit one scope for disagreement between the vector store and history.
+
+        Async counterpart of ``Memory.audit_consistency``; see it for the
+        checks performed and the meaning of each argument. Read-only.
+        """
+        scope = _validate_audit_scope(filters)
+        batch_size = _validate_audit_batch_size(batch_size)
+        rows = _vector_store_list_rows(
+            await asyncio.to_thread(self.vector_store.list, filters=scope, top_k=batch_size)
+        )
+        records = records_from_vector_rows(rows)
+
+        history_state = None
+        if check_history or check_orphaned_history:
+            history_state = await asyncio.to_thread(self.db.get_history_state)
+
+        orphaned_history_ids = None
+        if check_orphaned_history:
+            scanned_ids = {str(record["id"]) for record in records if record.get("id")}
+
+            def _find_orphaned_history():
+                return [
+                    memory_id
+                    for memory_id, state in history_state.items()
+                    if memory_id not in scanned_ids
+                    and not state.get("is_deleted")
+                    and state.get("event") != "DELETE"
+                    and self.vector_store.get(vector_id=memory_id) is None
+                ]
+
+            orphaned_history_ids = await asyncio.to_thread(_find_orphaned_history)
+
+        return audit_records(
+            records,
+            scope=scope,
+            history_state=history_state if check_history else None,
+            orphaned_history_ids=orphaned_history_ids,
+            truncated=len(records) >= batch_size,
+        )
 
     async def _create_memory(self, data, existing_embeddings, metadata=None):
         logger.debug(f"Creating memory with {data=}")

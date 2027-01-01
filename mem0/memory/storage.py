@@ -254,6 +254,30 @@ class SQLiteManager:
             for r in rows
         ]
 
+    def get_history_state(self) -> Dict[str, Dict[str, Any]]:
+        """Latest history event per memory id, keyed by memory id.
+
+        Used by the consistency auditor to compare the history trail
+        against the vector store without loading full history rows (which
+        carry memory content). ``rowid`` order is insertion order, so the
+        last row seen per memory is its latest event.
+        """
+        with self._lock:
+            cur = self.connection.execute(
+                """
+                SELECT memory_id, event, is_deleted
+                FROM history
+                WHERE memory_id IS NOT NULL
+                ORDER BY rowid ASC
+                """
+            )
+            rows = cur.fetchall()
+
+        state: Dict[str, Dict[str, Any]] = {}
+        for memory_id, event, is_deleted in rows:
+            state[memory_id] = {"event": event, "is_deleted": bool(is_deleted)}
+        return state
+
     def save_messages(self, messages: List[Dict[str, Any]], session_scope: str) -> None:
         if not messages:
             return
