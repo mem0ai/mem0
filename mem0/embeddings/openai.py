@@ -1,5 +1,6 @@
 import os
 import warnings
+from copy import copy
 from typing import Literal, Optional
 
 from openai import OpenAI
@@ -10,7 +11,7 @@ from mem0.embeddings.base import EmbeddingBase
 
 class OpenAIEmbedding(EmbeddingBase):
     def __init__(self, config: Optional[BaseEmbedderConfig] = None):
-        super().__init__(config)
+        super().__init__(copy(config))
 
         self.config.model = self.config.model or "text-embedding-3-small"
         # Only pass `dimensions` to the API when the user set embedding_dims; non-matryoshka

@@ -124,6 +124,25 @@ def test_embed_passes_dimensions_only_when_explicit(mock_openai_client):
     )
 
 
+def test_reusing_config_does_not_enable_dimensions(mock_openai_client):
+    config = BaseEmbedderConfig()
+    OpenAIEmbedding(config)
+    embedder = OpenAIEmbedding(config)
+    mock_response = Mock()
+    mock_response.data = [Mock(embedding=[0.1, 0.2, 0.3])]
+    mock_openai_client.embeddings.create.return_value = mock_response
+
+    embedder.embed("Hello world")
+
+    mock_openai_client.embeddings.create.assert_called_once_with(
+        input=["Hello world"], model="text-embedding-3-small", encoding_format="float"
+    )
+    assert config.model is None
+    assert config.embedding_dims is None
+    assert embedder.config.model == "text-embedding-3-small"
+    assert embedder.config.embedding_dims == 1536
+
+
 def test_embed_batch_returns_all_embeddings(mock_openai_client):
     config = BaseEmbedderConfig()
     embedder = OpenAIEmbedding(config)
