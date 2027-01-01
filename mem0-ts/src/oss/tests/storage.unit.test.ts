@@ -189,6 +189,29 @@ describe("MemoryHistoryManager", () => {
     expect(history[2].new_value).toBe("first");
   });
 
+  test("getHistory orders updates by updated_at, newest first", async () => {
+    const createdAt = "2026-01-01T00:00:00Z";
+    await mgr.addHistory("mem1", null, "v0", "ADD", createdAt);
+    await mgr.addHistory(
+      "mem1",
+      "v0",
+      "v1",
+      "UPDATE",
+      createdAt,
+      "2026-01-02T00:00:00Z",
+    );
+    await mgr.addHistory(
+      "mem1",
+      "v1",
+      "v2",
+      "UPDATE",
+      createdAt,
+      "2026-01-03T00:00:00Z",
+    );
+    const history = await mgr.getHistory("mem1");
+    expect(history.map((entry) => entry.new_value)).toEqual(["v2", "v1", "v0"]);
+  });
+
   test("getHistory returns empty array for non-existent memory", async () => {
     expect(await mgr.getHistory("nonexistent")).toHaveLength(0);
   });
@@ -205,6 +228,24 @@ describe("MemoryHistoryManager", () => {
     }
     const history = await mgr.getHistory("mem1");
     expect(history).toHaveLength(100);
+  });
+
+  test("getHistory keeps the newest edits when the cap applies", async () => {
+    const createdAt = "2026-01-01T00:00:00Z";
+    for (let i = 0; i < 110; i++) {
+      await mgr.addHistory(
+        "mem1",
+        null,
+        `entry-${i}`,
+        "UPDATE",
+        createdAt,
+        new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+      );
+    }
+    const history = await mgr.getHistory("mem1");
+    expect(history).toHaveLength(100);
+    expect(history[0].new_value).toBe("entry-109");
+    expect(history[99].new_value).toBe("entry-10");
   });
 
   test("reset clears all entries", async () => {
