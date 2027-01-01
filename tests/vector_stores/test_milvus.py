@@ -97,6 +97,18 @@ class TestMilvusDB:
         
         assert filter_str == '(metadata["age"] == 25)'
 
+    def test_create_filter_keeps_finite_floats(self, milvus_db):
+        """Test that finite floats are still rendered as numeric literals."""
+        filters = {"score": 0.95}
+        filter_str = milvus_db._create_filter(filters)
+        assert filter_str == '(metadata["score"] == 0.95)'
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_create_filter_rejects_non_finite_floats(self, milvus_db, value):
+        """Test that non-finite floats are rejected instead of rendered as bare tokens."""
+        with pytest.raises(ValueError, match="finite"):
+            milvus_db._create_filter({"score": value})
+
     def test_create_filter_multiple_conditions(self, milvus_db):
         """Test filter creation with multiple conditions."""
         filters = {"user_id": "alice", "category": "work"}

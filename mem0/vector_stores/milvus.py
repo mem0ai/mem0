@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 from typing import Dict, Optional
 
@@ -166,6 +167,10 @@ class MilvusDB(VectorStoreBase):
                 escaped = value.replace("\\", "\\\\").replace('"', '\\"')
                 operands.append(f'(metadata["{key}"] == "{escaped}")')
             elif isinstance(value, (int, float, bool)):
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError(
+                        f"Filter value for {key!r} must be a finite number, got {value!r}"
+                    )
                 operands.append(f'(metadata["{key}"] == {value})')
             else:
                 raise ValueError(

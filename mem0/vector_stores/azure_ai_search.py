@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import re
 from typing import List, Optional
 
@@ -202,6 +203,10 @@ class AzureAISearch(VectorStoreBase):
             elif isinstance(value, bool):
                 condition = f"{safe_key} eq {str(value).lower()}"
             elif isinstance(value, (int, float)):
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError(
+                        f"Filter value for {key!r} must be a finite number, got {value!r}"
+                    )
                 condition = f"{safe_key} eq {value}"
             else:
                 raise ValueError(
