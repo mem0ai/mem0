@@ -102,6 +102,8 @@ When using LangChain as an embedder provider, you'll need to:
 
 ### Examples with Different Providers
 
+In the Python examples below, BGE Small produces 384-dimensional vectors and Nomic Embed Text produces 768-dimensional vectors. Mem0 defaults to 1,536 dimensions for a new Qdrant collection. Set `embedding_model_dims` to match the model and use a separate collection for each model.
+
 <CodeGroup>
 #### HuggingFace Embeddings
 
@@ -119,6 +121,13 @@ config = {
         "provider": "langchain",
         "config": {
             "model": hf_embeddings
+        }
+    },
+    "vector_store": {
+        "provider": "qdrant",
+        "config": {
+            "collection_name": "langchain_bge_small",
+            "embedding_model_dims": 384
         }
     }
 }
@@ -163,6 +172,13 @@ config = {
         "provider": "langchain",
         "config": {
             "model": ollama_embeddings
+        }
+    },
+    "vector_store": {
+        "provider": "qdrant",
+        "config": {
+            "collection_name": "langchain_nomic",
+            "embedding_model_dims": 768
         }
     }
 }
