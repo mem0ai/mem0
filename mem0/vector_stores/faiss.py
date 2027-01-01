@@ -275,7 +275,7 @@ class FAISS(VectorStoreBase):
             return True
         return self.normalize_L2 and strategy == "euclidean"
 
-    def _parse_output(self, scores, ids, top_k=None) -> List[OutputData]:
+    def _parse_output(self, scores, ids, top_k=None, filters: Optional[Dict] = None) -> List[OutputData]:
         """
         Parse the output data.
 
@@ -283,6 +283,8 @@ class FAISS(VectorStoreBase):
             scores: Similarity scores from FAISS.
             ids: Indices from FAISS.
             top_k: Maximum number of results to return.
+            filters: Optional metadata filters applied before copying payloads
+                or constructing ``OutputData`` entries.
 
         Returns:
             List[OutputData]: Parsed output data.
@@ -290,8 +292,14 @@ class FAISS(VectorStoreBase):
         if top_k is None:
             top_k = len(ids)
 
+        if top_k <= 0:
+            return []
+
         results = []
-        for i in range(min(len(ids), top_k)):
+        # When filtering, scan all retrieved candidates in rank order and stop
+        # once top_k matches are collected so rejected entries never allocate.
+        limit = len(ids) if filters else min(len(ids), top_k)
+        for i in range(limit):
             if ids[i] == -1:  # FAISS returns -1 for empty results
                 continue
 
@@ -302,6 +310,9 @@ class FAISS(VectorStoreBase):
 
             payload = self.docstore.get(vector_id)
             if payload is None:
+                continue
+
+            if filters and not self._apply_filters(payload, filters):
                 continue
 
             payload_copy = payload.copy()
@@ -317,6 +328,8 @@ class FAISS(VectorStoreBase):
                 payload=payload_copy,
             )
             results.append(entry)
+            if filters and len(results) >= top_k:
+                break
 
         return results
 
@@ -414,21 +427,18 @@ class FAISS(VectorStoreBase):
         if self._should_normalize():
             faiss.normalize_L2(query_vectors)
 
-        fetch_k = top_k * 2 if filters else top_k
+        if filters and top_k <= 0:
+            return []
+
+        # Filters are applied post-search, so a fixed multiple of top_k can miss
+        # matching vectors ranked below it and silently return fewer than top_k
+        # results (or none) even when enough matches exist. The index is
+        # exhaustive (IndexFlat*), so scan every vector when filtering and let
+        # _parse_output stop once top_k matches are collected.
+        fetch_k = (self.index.ntotal or top_k) if filters else top_k
         scores, indices = self.index.search(query_vectors, fetch_k)
 
-        results = self._parse_output(scores[0], indices[0], fetch_k)
-
-        if filters:
-            filtered_results = []
-            for result in results:
-                if self._apply_filters(result.payload, filters):
-                    filtered_results.append(result)
-                    if len(filtered_results) >= top_k:
-                        break
-            results = filtered_results[:top_k]
-
-        return results
+        return self._parse_output(scores[0], indices[0], top_k, filters=filters)
 
     def _apply_filters(self, payload: Dict, filters: Dict) -> bool:
         """
