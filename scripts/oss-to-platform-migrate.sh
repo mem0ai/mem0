@@ -799,7 +799,7 @@ def import_input_path(args: argparse.Namespace) -> Path:
     return Path(args.input).expanduser()
 
 
-def read_import_records(input_path: Path) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+def read_import_records(input_path: Path) -> Tuple[Dict[str, Any], List[Any]]:
     try:
         parsed = json.loads(input_path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -819,7 +819,7 @@ def read_import_records(input_path: Path) -> Tuple[Dict[str, Any], List[Dict[str
     else:
         raise MigrationError("Import file must be a JSON object or array.")
 
-    return artifact, [record for record in records if isinstance(record, dict)]
+    return artifact, records
 
 
 def migration_import_key(source: Dict[str, Any], record: Dict[str, Any]) -> str:
@@ -967,6 +967,12 @@ def import_platform_memories(input_path: Path, api_key: str, base_url: str) -> D
     review_records: List[Dict[str, Any]] = []
     invalid = 0
     for record in records:
+        if not isinstance(record, dict):
+            invalid += 1
+            review_records.append(
+                {"status": "invalid", "error": "record must be a JSON object", "record": record}
+            )
+            continue
         try:
             payloads.append((record, build_import_payload(source, record)))
         except MigrationError as exc:

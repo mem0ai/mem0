@@ -836,3 +836,30 @@ def test_full_flow_auth_export_and_imports_memories(tmp_path: Path) -> None:
     event_names = [event["event"] for event in events]
     assert "oss.migrate.authenticated" in event_names
     assert "oss.migrate.completed" in event_names
+
+
+def test_import_counts_and_reviews_non_object_records(tmp_path: Path) -> None:
+    input_path = tmp_path / "import.json"
+    good = {"id": "m1", "memory": "hello", "user_id": "alice"}
+    bad_entries: list[object] = [None, 42, "bad", []]
+    input_path.write_text(json.dumps({"records": [good, *bad_entries]}), encoding="utf-8")
+
+    with MigrationHTTPServer(ping_emails={"import-key": "alice@example.com"}) as server:
+        result, _mem0_dir = run_import_script(tmp_path, server, input_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "Imported: 1" in result.stdout
+    assert "Invalid: 4" in result.stdout
+    assert "Failed: 0" in result.stdout
+
+    review_path_line = next(line for line in result.stdout.splitlines() if line.startswith("Review file: "))
+    review_path = Path(review_path_line.removeprefix("Review file: "))
+    review = json.loads(review_path.read_text(encoding="utf-8"))
+    assert review["summary"]["input_records"] == 5
+    assert review["summary"]["valid_records"] == 1
+    assert review["summary"]["invalid"] == 4
+    assert [entry["record"] for entry in review["records"]] == bad_entries
+    assert all(
+        entry["status"] == "invalid" and entry["error"] == "record must be a JSON object"
+        for entry in review["records"]
+    )
