@@ -1665,3 +1665,159 @@ def test_sync_procedural_memory_empty_content_raises(
         )
 
     mock_vector_store.insert.assert_not_called()
+
+
+def _memory_stub(memory_id, data):
+    stub = MagicMock()
+    stub.id = memory_id
+    stub.payload = {"data": data, "created_at": "2024-01-01T00:00:00+00:00", "actor_id": None, "role": None}
+    return stub
+
+
+class TestDeleteAllRepeatedBatch:
+    """delete_all must not report success when a repeated batch leaves memories behind.
+
+    Regression for #8503. The repeated-batch guard used to break out of the loop and fall
+    through to the success return, so an erasure call claimed success while the memories
+    were still searchable.
+    """
+
+    @patch("mem0.utils.factory.EmbedderFactory.create")
+    @patch("mem0.utils.factory.VectorStoreFactory.create")
+    @patch("mem0.utils.factory.LlmFactory.create")
+    @patch("mem0.memory.main.SQLiteManager")
+    def test_sync_raises_when_batch_repeats(
+        self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory
+    ):
+        from mem0.exceptions import VectorStoreError
+
+        mock_embedder_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+
+        stuck = _memory_stub("mem-stuck", "still here")
+        mock_vector_store = MagicMock()
+        mock_vector_store.list.side_effect = [([stuck],), ([stuck],)]
+        mock_vector_store.get.side_effect = lambda vector_id: stuck
+        mock_vector_factory.return_value = mock_vector_store
+
+        memory = Memory(MemoryConfig())
+
+        with pytest.raises(VectorStoreError, match="repeated batch"):
+            memory.delete_all(user_id="alice")
+
+    @patch("mem0.utils.factory.EmbedderFactory.create")
+    @patch("mem0.utils.factory.VectorStoreFactory.create")
+    @patch("mem0.utils.factory.LlmFactory.create")
+    @patch("mem0.memory.main.SQLiteManager")
+    def test_sync_transient_failure_that_clears_still_succeeds(
+        self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory
+    ):
+        """A batch that shrinks between listings is progress, not a stall."""
+        mock_embedder_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+
+        mem_a = _memory_stub("mem-a", "one")
+        mem_b = _memory_stub("mem-b", "two")
+        mock_vector_store = MagicMock()
+        mock_vector_store.list.side_effect = [([mem_a, mem_b],), ([mem_b],), ([],)]
+        mock_vector_store.get.side_effect = lambda vector_id: {"mem-a": mem_a, "mem-b": mem_b}[vector_id]
+        mock_vector_factory.return_value = mock_vector_store
+
+        memory = Memory(MemoryConfig())
+
+        assert memory.delete_all(user_id="alice") == {"message": "Memories deleted successfully!"}
+
+    @pytest.mark.asyncio
+    @patch("mem0.utils.factory.EmbedderFactory.create")
+    @patch("mem0.utils.factory.VectorStoreFactory.create")
+    @patch("mem0.utils.factory.LlmFactory.create")
+    @patch("mem0.memory.main.SQLiteManager")
+    async def test_async_raises_before_clearing_entity_store(
+        self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory
+    ):
+        """The entity links must survive, otherwise the leftover memories are orphaned."""
+        from mem0.exceptions import VectorStoreError
+        from mem0.memory.main import AsyncMemory
+
+        mock_embedder_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+
+        stuck = _memory_stub("mem-stuck", "still here")
+        mock_vector_store = MagicMock()
+        mock_vector_store.list.side_effect = [([stuck],), ([stuck],)]
+        mock_vector_store.get.side_effect = lambda vector_id: stuck
+        mock_vector_factory.return_value = mock_vector_store
+
+        mock_entity_store = MagicMock()
+        memory = AsyncMemory(MemoryConfig())
+        memory._entity_store = mock_entity_store
+
+        with pytest.raises(VectorStoreError, match="repeated batch"):
+            await memory.delete_all(user_id="alice")
+
+        mock_entity_store.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("mem0.utils.factory.EmbedderFactory.create")
+    @patch("mem0.utils.factory.VectorStoreFactory.create")
+    @patch("mem0.utils.factory.LlmFactory.create")
+    @patch("mem0.memory.main.SQLiteManager")
+    async def test_async_chains_the_last_delete_error(
+        self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory
+    ):
+        """Individual delete errors were only logged; the raise should carry the last one."""
+        from mem0.exceptions import VectorStoreError
+        from mem0.memory.main import AsyncMemory
+
+        mock_embedder_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+
+        mem_ok = _memory_stub("mem-ok", "one")
+        mem_bad = _memory_stub("mem-bad", "two")
+
+        def _get(vector_id):
+            if vector_id == "mem-bad":
+                raise RuntimeError("simulated store failure")
+            return mem_ok
+
+        mock_vector_store = MagicMock()
+        mock_vector_store.list.side_effect = [([mem_ok, mem_bad],), ([mem_ok, mem_bad],)]
+        mock_vector_store.get.side_effect = _get
+        mock_vector_factory.return_value = mock_vector_store
+
+        memory = AsyncMemory(MemoryConfig())
+
+        with pytest.raises(VectorStoreError) as excinfo:
+            await memory.delete_all(user_id="alice")
+
+        assert isinstance(excinfo.value.__cause__, RuntimeError)
+        assert "simulated store failure" in str(excinfo.value.__cause__)
+
+    @pytest.mark.asyncio
+    @patch("mem0.utils.factory.EmbedderFactory.create")
+    @patch("mem0.utils.factory.VectorStoreFactory.create")
+    @patch("mem0.utils.factory.LlmFactory.create")
+    @patch("mem0.memory.main.SQLiteManager")
+    async def test_async_transient_failure_that_clears_still_succeeds(
+        self, mock_sqlite, mock_llm_factory, mock_vector_factory, mock_embedder_factory
+    ):
+        from mem0.memory.main import AsyncMemory
+
+        mock_embedder_factory.return_value = MagicMock()
+        mock_llm_factory.return_value = MagicMock()
+        mock_sqlite.return_value = MagicMock()
+
+        mem_a = _memory_stub("mem-a", "one")
+        mem_b = _memory_stub("mem-b", "two")
+        mock_vector_store = MagicMock()
+        mock_vector_store.list.side_effect = [([mem_a, mem_b],), ([mem_b],), ([],)]
+        mock_vector_store.get.side_effect = lambda vector_id: {"mem-a": mem_a, "mem-b": mem_b}[vector_id]
+        mock_vector_factory.return_value = mock_vector_store
+
+        memory = AsyncMemory(MemoryConfig())
+
+        assert await memory.delete_all(user_id="alice") == {"message": "Memories deleted successfully!"}

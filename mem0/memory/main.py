@@ -1942,7 +1942,10 @@ class Memory(MemoryBase):
             batch_ids = tuple(sorted(str(memory.id) for memory in memories))
             if batch_ids in seen_batches:
                 logger.warning("Stopping delete_all after a repeated memory batch")
-                break
+                raise VectorStoreError(
+                    f"delete_all stopped after a repeated batch: {len(batch_ids)} matching "
+                    f"memories could not be deleted and remain in the vector store"
+                )
             seen_batches.add(batch_ids)
             for memory in memories:
                 self._delete_memory(memory.id)
@@ -3625,7 +3628,15 @@ class AsyncMemory(MemoryBase):
             batch_ids = tuple(sorted(str(memory.id) for memory in batch))
             if batch_ids in seen_batches:
                 logger.warning("Stopping delete_all after a repeated memory batch")
-                break
+                # Raise before _bulk_clear_entity_store below: the memories are still
+                # there, so dropping their entity links would only orphan them.
+                error = VectorStoreError(
+                    f"delete_all stopped after a repeated batch: {len(batch_ids)} matching "
+                    f"memories could not be deleted and remain in the vector store"
+                )
+                if errors:
+                    raise error from errors[-1]
+                raise error
             seen_batches.add(batch_ids)
             delete_tasks = [
                 self._delete_memory(memory.id, skip_entity_cleanup=True)
