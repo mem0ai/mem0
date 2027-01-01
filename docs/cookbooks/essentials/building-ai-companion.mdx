@@ -799,7 +799,7 @@ memories = mem0_client.get_all(filters={"AND": [{"user_id": "max"}]})
 goal_memory = [m for m in memories["results"] if "sub-4" in m["memory"]][0]
 
 # Update it
-mem0_client.update(goal_memory["id"], "Max wants to run sub-3:45 marathon")
+mem0_client.update(goal_memory["id"], text="Max wants to run sub-3:45 marathon")
 ```
   </Tab>
   <Tab title="Open Source">
