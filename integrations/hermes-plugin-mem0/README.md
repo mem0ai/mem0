@@ -74,7 +74,10 @@ Settings live in `$HERMES_HOME/mem0.json`; the default Hermes home is `~/.hermes
 | `mode` | `platform` | `platform` for Cloud/server routing, or `oss` for the in-process SDK |
 | `host` | unset | Self-hosted server URL; ignored in OSS mode |
 | `user_id` | gateway user ID, then `hermes-user` | Set a stable ID to share memories across gateways |
-| `agent_id` | `hermes` | Agent identifier attached to writes |
+| `agent_id` | `hermes` | Agent identifier attached to writes; resolved per the precedence below |
+| `agent_scope` | `global` | Retrieval scope: `global` (all user memories), `boost` (lightly prefer current agent), `strict` (current agent only) |
+| `agent_boost` | `1.1` | Boost factor applied to current-agent hits when `agent_scope` is `boost` |
+| `sync_skip_bot_turns` | `true` | Skip fact extraction for turns authored by other bots in group chats |
 | `rerank` | `false` | Platform reranking for automatic recall and tool searches that omit `rerank` |
 | `sync_max_chars` | `450` | Maximum characters per user/assistant message sent for automatic extraction |
 | `oss` | `{}` | OSS LLM, embedder, and vector-store configuration written by setup |
@@ -82,6 +85,34 @@ Settings live in `$HERMES_HOME/mem0.json`; the default Hermes home is `~/.hermes
 `MEM0_MODE`, `MEM0_HOST`, `MEM0_USER_ID`, and `MEM0_AGENT_ID` provide environment defaults; non-empty file settings override them. `MEM0_API_KEY` supplies the Cloud or server key when `api_key` is not set in the file.
 
 An explicit `user_id` other than `hermes-user` takes precedence over a gateway's native user ID. Searches use that user identity across sessions; writes attach `agent_id` and `metadata.channel`.
+
+## Multi-agent identity and group chats
+
+Hermes supports multiple named profiles/agents and multi-bot group chats sharing a single Mem0 user store. The plugin is multi-agent aware:
+
+### Agent identity
+`agent_id` is resolved with this precedence (first wins):
+1. an explicit non-default `agent_id` in `mem0.json` / `MEM0_AGENT_ID` (anything other than `hermes`);
+2. `kwargs["agent_identity"]` passed by Hermes when it initializes a named profile;
+3. the `$HERMES_HOME` profile directory name;
+4. `"hermes"` (fallback).
+
+The resolved `agent_id` is tagged on every write via both the top-level `agent_id` and `metadata["agent_id"]`, so legacy records remain compatible.
+
+### Retrieval scope (`agent_scope` + `agent_boost`)
+When several agents share one `user_id`, `agent_scope` controls recall:
+- `global` (default, identical to prior behavior): recall all memories for `user_id` equally.
+- `boost`: recall all memories for `user_id` and lightly boost current-agent hits by `agent_boost` (default `1.1`).
+- `strict`: expand the candidate fetch and filter to memories matching the current `agent_id` (checking both top-level `agent_id` and `metadata["agent_id"]`).
+
+### Bot-turn filtering (`sync_skip_bot_turns`)
+In group chats, Hermes passes `author_is_bot` at turn start and `turn_author` on `sync_turn`. When `sync_skip_bot_turns` is enabled (default `true`), turns authored by another bot are skipped so their memories are not stored under this agent's identity.
+
+### Gateway cache invalidation
+`identity_signature()` returns `(mode, user_id, agent_id, agent_scope)`; multiplexed gateways can compare it across calls to invalidate cached provider instances when any component changes.
+
+### Profile bootstrap (`on_profile_created`)
+When Hermes creates a new profile, `on_profile_created()` copies the default profile's `mem0.json` (owner-only `0600`) with `agent_id` set to the new profile name. An existing config is never overwritten.
 
 ## Automatic recall and capture
 
