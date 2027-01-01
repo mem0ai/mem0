@@ -165,7 +165,9 @@ class MilvusDB(VectorStoreBase):
             elif isinstance(value, str):
                 escaped = value.replace("\\", "\\\\").replace('"', '\\"')
                 operands.append(f'(metadata["{key}"] == "{escaped}")')
-            elif isinstance(value, (int, float, bool)):
+            elif isinstance(value, bool):
+                operands.append(f'(metadata["{key}"] == {str(value).lower()})')
+            elif isinstance(value, (int, float)):
                 operands.append(f'(metadata["{key}"] == {value})')
             else:
                 raise ValueError(
