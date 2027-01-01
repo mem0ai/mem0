@@ -5,6 +5,7 @@ from typing import Any, Literal, Optional
 from auth import require_admin, verify_auth
 from errors import upstream_error
 from fastapi import APIRouter, Depends
+from mem0.memory.main import _payload_is_expired
 from pydantic import BaseModel
 from schemas import MessageResponse
 from server_state import get_memory_instance
@@ -28,7 +29,10 @@ class Entity(BaseModel):
 def _iter_payloads() -> list[dict[str, Any]]:
     results = get_memory_instance().vector_store.list(top_k=SCAN_LIMIT)
     rows = results[0] if results and isinstance(results, list) and isinstance(results[0], list) else results or []
-    return [getattr(row, "payload", None) or {} for row in rows]
+    payloads = [getattr(row, "payload", None) or {} for row in rows]
+    # Skip expired memories, the same way the memories endpoints hide them by
+    # default, so the entity counts and activity dates match what a user sees.
+    return [payload for payload in payloads if not _payload_is_expired(payload)]
 
 
 def _parse_timestamp(value: Any) -> Optional[datetime]:
