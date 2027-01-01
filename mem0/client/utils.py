@@ -36,7 +36,9 @@ def _handle_http_error(e):
 
     try:
         response_text = e.response.text
-        if e.response.headers.get("content-type", "").startswith("application/json"):
+        content_type = e.response.headers.get("content-type", "")
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if media_type == "application/json" or media_type.endswith("+json"):
             error_data = json.loads(response_text)
             if isinstance(error_data, dict):
                 error_details = error_data
