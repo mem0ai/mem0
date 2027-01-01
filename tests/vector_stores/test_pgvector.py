@@ -2563,3 +2563,54 @@ class TestBuildFilterConditions(unittest.TestCase):
     def test_in_accepts_list_value(self):
         conditions, params = _build_filter_conditions({"user_id": {"in": ["alice", "bob"]}})
         self.assertEqual(params, ["user_id", ["alice", "bob"]])
+
+    @unittest.skipIf(sys.version_info < (3, 11), "fromisoformat supports week dates on Python 3.11+")
+    def test_week_date_filter_binds_calendar_date(self):
+        _, params = _build_filter_conditions({"created_at": {"gte": "2026-W01-4"}})
+        self.assertEqual(params, ["created_at", "2026-01-01"])
+
+    @unittest.skipIf(sys.version_info < (3, 11), "fromisoformat supports week dates on Python 3.11+")
+    def test_range_filter_preserves_timestamp_precision(self):
+        for date in ("2026-01-01", "2026-W01-4"):
+            with self.subTest(date=date):
+                _, params = _build_filter_conditions({"created_at": {"gt": f"{date}T05:30:00.1234567+05:30"}})
+                self.assertEqual(params, ["created_at", "2026-01-01T05:30:00.1234567+05:30"])
+
+    def test_digit_only_range_filter_stays_numeric(self):
+        conditions, params = _build_filter_conditions({"counter": {"gt": "20260101"}})
+        self.assertEqual(conditions, ["(payload->>%s)::numeric > %s"])
+        self.assertEqual(params, ["counter", 20260101.0])
+
+    def test_range_filters_support_iso_dates_and_fallback_strings(self):
+        conditions, params = _build_filter_conditions({
+            "user_id": "alice",
+            "created_at": {"gte": "2026-01-01T00:00:00Z"},
+            "expiration_date": {"lt": "2026-12-31"},
+            "age": {"gt": 25},
+            "tag": {"lte": "m"},
+        })
+        self.assertEqual(
+            conditions,
+            [
+                "payload->>%s = %s",
+                "(payload->>%s)::timestamptz >= %s::timestamptz",
+                "(payload->>%s)::timestamptz < %s::timestamptz",
+                "(payload->>%s)::numeric > %s",
+                "payload->>%s <= %s",
+            ],
+        )
+        self.assertEqual(
+            params,
+            [
+                "user_id",
+                "alice",
+                "created_at",
+                "2026-01-01T00:00:00Z",
+                "expiration_date",
+                "2026-12-31",
+                "age",
+                25.0,
+                "tag",
+                "m",
+            ],
+        )
