@@ -13,12 +13,14 @@ export class ConfigManager {
         config: (() => {
           const defaultConf = DEFAULT_MEMORY_CONFIG.embedder.config;
           const userConf = userConfig.embedder?.config;
-          // The default embedder model (OpenAI's text-embedding-3-small) only
-          // makes sense for API-based providers. FastEmbed has its own fixed
-          // model set and default, so leave the model unset here and let
-          // FastEmbedEmbedder fall back to its own default.
-          let finalModel: string | any =
-            embedderProviderKey === "fastembed" ? undefined : defaultConf.model;
+          // DEFAULT_MEMORY_CONFIG.embedder.config.model holds OpenAI's default
+          // (text-embedding-3-small). Handing it to non-OpenAI providers shadows
+          // each provider's own default model (e.g. Gemini's gemini-embedding-001,
+          // Ollama's nomic-embed-text:latest, FastEmbed's default).
+          const usesOpenAIEmbedderDefaults = embedderProviderKey === "openai";
+          let finalModel: string | any = usesOpenAIEmbedderDefaults
+            ? defaultConf.model
+            : undefined;
 
           if (userConf?.model && typeof userConf.model === "object") {
             finalModel = userConf.model;

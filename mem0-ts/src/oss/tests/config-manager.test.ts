@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 import { ConfigManager } from "../src/config/manager";
-import { LLMFactory } from "../src/utils/factory";
+import { EmbedderFactory, LLMFactory } from "../src/utils/factory";
 
 describe("ConfigManager", () => {
   describe("mergeConfig - dimension handling", () => {
@@ -917,5 +917,50 @@ describe("Memory – LM Studio end-to-end flow", () => {
 
     expect(mockLlm.generateResponse).toHaveBeenCalled();
     expect(mockEmbedder.embed).toHaveBeenCalled();
+  });
+});
+
+describe("ConfigManager - embedder default model handling", () => {
+  it("leaves embedder model undefined for non-OpenAI providers when omitted so provider default applies", () => {
+    for (const provider of ["gemini", "google", "ollama", "vertexai", "fastembed"]) {
+      const config = ConfigManager.mergeConfig({
+        embedder: { provider, config: { apiKey: "test-key" } },
+        llm: { provider: "gemini", config: { apiKey: "test-key" } },
+      });
+
+      expect(config.embedder.config.model).toBeUndefined();
+    }
+
+    const geminiConfig = ConfigManager.mergeConfig({
+      embedder: { provider: "gemini", config: { apiKey: "test-key" } },
+      llm: { provider: "gemini", config: { apiKey: "test-key" } },
+    });
+    const embedder = EmbedderFactory.create(
+      geminiConfig.embedder.provider,
+      geminiConfig.embedder.config,
+    ) as unknown as { model: string };
+    expect(embedder.model).toBe("gemini-embedding-001");
+  });
+
+  it("preserves an explicit model override for Gemini embedder", () => {
+    const config = ConfigManager.mergeConfig({
+      embedder: {
+        provider: "gemini",
+        config: { apiKey: "test-key", model: "text-embedding-004" },
+      },
+      llm: { provider: "gemini", config: { apiKey: "test-key" } },
+    });
+
+    expect(config.embedder.config.model).toBe("text-embedding-004");
+  });
+
+  it("keeps OpenAI default embedder model when provider is openai or omitted", () => {
+    const explicitOpenAI = ConfigManager.mergeConfig({
+      embedder: { provider: "openai", config: { apiKey: "test-key" } },
+    });
+    const defaultProvider = ConfigManager.mergeConfig({});
+
+    expect(explicitOpenAI.embedder.config.model).toBe("text-embedding-3-small");
+    expect(defaultProvider.embedder.config.model).toBe("text-embedding-3-small");
   });
 });
