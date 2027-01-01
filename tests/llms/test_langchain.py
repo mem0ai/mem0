@@ -4,6 +4,8 @@ import pytest
 
 pytest.importorskip("langchain", reason="langchain not installed")
 
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
 from mem0.configs.llms.base import BaseLlmConfig
 from mem0.llms.langchain import LangchainLLM
 
@@ -57,10 +59,10 @@ def test_generate_response(mock_langchain_model):
 
     # Verify the correct message format was passed to the model
     expected_langchain_messages = [
-        ("system", "You are a helpful assistant."),
-        ("human", "Hello, how are you?"),
-        ("ai", "I'm doing well! How can I help you?"),
-        ("human", "Tell me a joke."),
+        SystemMessage(content="You are a helpful assistant."),
+        HumanMessage(content="Hello, how are you?"),
+        AIMessage(content="I'm doing well! How can I help you?"),
+        HumanMessage(content="Tell me a joke."),
     ]
 
     mock_langchain_model.invoke.assert_called_once()
