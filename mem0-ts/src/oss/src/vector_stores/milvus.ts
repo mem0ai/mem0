@@ -357,9 +357,15 @@ export class Milvus implements VectorStore {
         output_fields: ["*"],
       });
       return this.parseHits(res?.results || []);
-    } catch (_) {
+    } catch (err) {
       // Keyword search is best-effort; degrade to null rather than failing the
-      // whole retrieval path.
+      // whole retrieval path. But never silently: an auth failure or network
+      // fault must be distinguishable from "no BM25 schema" (which returns
+      // null without logging), so surface the underlying error at warn level.
+      console.warn(
+        `Milvus keyword search failed for collection '${this.collectionName}'; ` +
+          `hybrid retrieval degrades to dense-only for this query: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return null;
     }
   }

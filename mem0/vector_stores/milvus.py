@@ -266,7 +266,13 @@ class MilvusDB(VectorStoreBase):
             result = self._parse_output(data=hits[0])
             return result
         except Exception as e:
-            logger.debug(f"Keyword search not available for collection {self.collection_name}: {e}")
+            # Keyword search is best-effort; degrade to None rather than failing the whole retrieval path. But never
+            # silently: an auth failure or network fault must be distinguishable from "no BM25 schema" (which returns
+            # None without logging), so surface the underlying error at warning level instead of hiding it in debug.
+            logger.warning(
+                f"Keyword search failed for collection {self.collection_name}; "
+                f"hybrid retrieval degrades to dense-only for this query: {e}"
+            )
             return None
 
     def delete(self, vector_id):
