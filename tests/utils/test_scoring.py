@@ -1,10 +1,10 @@
 import pytest
 
 from mem0.utils.scoring import (
+    ENTITY_BOOST_WEIGHT,
     get_bm25_params,
     normalize_bm25,
     score_and_rank,
-    ENTITY_BOOST_WEIGHT,
 )
 
 
@@ -85,6 +85,12 @@ class TestScoreAndRank:
         # max_possible = 2.5
         expected = (0.8 + 0.6 + 0.3) / 2.5
         assert scored[0]["score"] == pytest.approx(expected)
+
+    def test_entity_boost_can_meet_threshold_independently(self):
+        results = [{"id": "a", "score": 0.05}, {"id": "b", "score": 0.05}]
+        scored = score_and_rank(results, {}, {"a": 0.3, "b": 0.29}, threshold=0.3, top_k=2)
+        assert [hit["id"] for hit in scored] == ["a"]
+        assert scored[0]["score"] == pytest.approx(0.35 / 1.5)
 
     def test_threshold_gates_on_semantic(self):
         results = [

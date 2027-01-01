@@ -451,6 +451,19 @@ class Qdrant(VectorStoreBase):
         )
         return hits.points
 
+    def _search_by_ids(self, vectors: list, ids: list, filters: dict) -> list:
+        """Score linked points without dropping the caller's scope or metadata filters."""
+        conditions = [models.HasIdCondition(has_id=ids)]
+        query_filter = self._create_filter(filters)
+        if query_filter is not None:
+            conditions.append(query_filter)
+        return self.client.query_points(
+            collection_name=self.collection_name,
+            query=vectors,
+            query_filter=Filter(must=conditions),
+            limit=len(ids),
+        ).points
+
     def search_batch(self, queries: list, vectors_list: list, top_k: int = 1, filters: dict = None):
         """Batch search using Qdrant's query_batch_points for efficiency."""
         query_filter = self._create_filter(filters) if filters else None
