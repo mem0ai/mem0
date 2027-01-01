@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rich.console import Console
 from rich.table import Table
+from typer import Exit
 
 from mem0_cli.branding import ACCENT_COLOR, BRAND_COLOR, DIM_COLOR, print_error, print_success
 from mem0_cli.config import (
@@ -93,7 +94,7 @@ def cmd_config_get(key: str) -> None:
 
     if value is None:
         print_error(err_console, f"Unknown config key: {key}")
-        return
+        raise Exit(1)
 
     display_value = (
         redact_key(str(value)) if ("api_key" in key or "key" in key.split(".")[-1:]) else str(value)
@@ -125,3 +126,4 @@ def cmd_config_set(key: str, value: str) -> None:
             print_success(console, f"{key} = {display}")
     else:
         print_error(err_console, f"Unknown config key: {key}")
+        raise Exit(1)

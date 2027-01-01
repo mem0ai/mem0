@@ -1048,6 +1048,30 @@ class TestConfigCommands:
         output = buf2.getvalue()
         assert "custom.api.mem0.ai" in output
 
+    def test_config_get_unknown_key_exits_nonzero(self, isolate_config):
+        console, _buf = _make_console()
+        err_console, err_buf = _make_err_console()
+        with (
+            patch("mem0_cli.commands.config_cmd.console", console),
+            patch("mem0_cli.commands.config_cmd.err_console", err_console),
+            pytest.raises(TyperExit) as exc_info,
+        ):
+            cmd_config_get("nonexistent.key")
+        assert exc_info.value.exit_code != 0
+        assert "Unknown config key" in err_buf.getvalue()
+
+    def test_config_set_unknown_key_exits_nonzero(self, isolate_config):
+        console, _buf = _make_console()
+        err_console, err_buf = _make_err_console()
+        with (
+            patch("mem0_cli.commands.config_cmd.console", console),
+            patch("mem0_cli.commands.config_cmd.err_console", err_console),
+            pytest.raises(TyperExit) as exc_info,
+        ):
+            cmd_config_set("nonexistent.key", "value")
+        assert exc_info.value.exit_code != 0
+        assert "Unknown config key" in err_buf.getvalue()
+
     def test_config_show_displays_defaults(self, isolate_config):
         from mem0_cli.config import Mem0Config, save_config
 
