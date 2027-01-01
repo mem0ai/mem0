@@ -152,7 +152,7 @@ The wizard uses the listed default OpenAI models and local Qdrant storage. For c
 
 | Component | Providers |
 |-----------|-----------|
-| LLM | `openai` (default model `gpt-5-mini`), `ollama` (local, default `llama3.1:8b`) |
+| LLM | `openai` (default model `gpt-6-luna`), `ollama` (local, default `llama3.1:8b`) |
 | Embedder | `openai` (default `text-embedding-3-small`), `ollama` (local, default `nomic-embed-text`) |
 | Vector store | `qdrant` (local path or server), `pgvector` |
 
@@ -175,7 +175,7 @@ Set the following in that profile's `mem0.json`. Use your existing storage path 
   "mode": "oss",
   "user_id": "my-hermes-user",
   "oss": {
-    "llm": {"provider": "openai", "config": {"model": "gpt-5-mini", "is_reasoning_model": true}},
+    "llm": {"provider": "openai", "config": {"model": "gpt-6-luna", "is_reasoning_model": true}},
     "embedder": {"provider": "openai", "config": {"model": "text-embedding-3-small"}},
     "vector_store": {"provider": "qdrant", "config": {"path": "~/.hermes/mem0_qdrant"}}
   }
