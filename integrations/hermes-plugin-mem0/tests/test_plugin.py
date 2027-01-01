@@ -284,3 +284,56 @@ def test_initialize_tolerates_non_numeric_sync_max_chars(plugin, monkeypatch):
     provider = plugin.Mem0MemoryProvider()
     provider.initialize("test-session")
     assert provider._sync_max_chars == plugin._SYNC_MSG_MAX_CHARS
+
+
+@pytest.mark.parametrize(("initial", "expected"), [(None, "False"), ("true", "true")])
+def test_telemetry_defaults_off_and_preserves_explicit_opt_in(plugin, monkeypatch, initial, expected):
+    import os
+
+    if initial is None:
+        monkeypatch.delenv("MEM0_TELEMETRY", raising=False)
+    else:
+        monkeypatch.setenv("MEM0_TELEMETRY", initial)
+    spec = importlib.util.spec_from_file_location("standalone_mem0_telemetry", ROOT / "__init__.py")
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    assert os.environ.get("MEM0_TELEMETRY") == expected
+
+
+def test_selfhosted_encodes_memory_id_path_segment(plugin):
+    import httpx
+
+    backend = importlib.import_module(f"{plugin.__name__}._backend")
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    client = backend.SelfHostedBackend("test-key", "http://localhost:8888", transport=httpx.MockTransport(respond))
+    try:
+        raw_id = "a/../b?c=d"
+        client.get(raw_id)
+        client.update(raw_id, "updated")
+        client.delete(raw_id)
+        assert [(r.method, r.url.raw_path.decode("ascii")) for r in requests] == [
+            ("GET", "/memories/a%2F..%2Fb%3Fc%3Dd"),
+            ("PUT", "/memories/a%2F..%2Fb%3Fc%3Dd"),
+            ("DELETE", "/memories/a%2F..%2Fb%3Fc%3Dd"),
+        ]
+        assert all(not r.url.query for r in requests)
+    finally:
+        client.close()
+
+
+def test_mem0ai_dependency_excludes_windows_arm64():
+    import tomllib
+
+    marker = "platform_machine != 'ARM64' or sys_platform != 'win32'"
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    mem0_deps = [dep for dep in pyproject["project"]["dependencies"] if dep.startswith("mem0ai")]
+    assert mem0_deps and all(marker in dep for dep in mem0_deps)
+
+    plugin_yaml = (ROOT / "plugin.yaml").read_text()
+    assert f"mem0ai>=2.0.10,<3; {marker}" in plugin_yaml
