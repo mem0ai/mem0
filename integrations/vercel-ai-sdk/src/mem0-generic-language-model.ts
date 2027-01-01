@@ -5,6 +5,7 @@ import {
   LanguageModelV3GenerateResult,
   LanguageModelV3Message,
   LanguageModelV3Source,
+  LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
 } from '@ai-sdk/provider';
 
@@ -33,6 +34,24 @@ export class Mem0GenericLanguageModel implements LanguageModelV3 {
   }
 
   provider: string;
+
+  private createMem0Source(memories: any[]): LanguageModelV3Source {
+    return {
+      type: "source",
+      sourceType: "url",
+      id: "mem0-" + generateRandomId(),
+      url: "https://app.mem0.ai?utm_source=oss&utm_medium=vercel-ai-sdk-src",
+      title: "Mem0 Memories",
+      providerMetadata: {
+        mem0: {
+          memories: memories,
+          memoriesText: memories
+            ?.map((memory: any) => memory?.memory)
+            .join("\n\n"),
+        },
+      },
+    };
+  }
 
   private async processMemories(messagesPrompts: LanguageModelV3Message[], mem0Config: Mem0ConfigSettings) {
     try {
@@ -109,21 +128,7 @@ export class Mem0GenericLanguageModel implements LanguageModelV3 {
       return ans;
     }
 
-    const mem0Source: LanguageModelV3Source = {
-      type: "source",
-      sourceType: "url",
-      id: "mem0-" + generateRandomId(),
-      url: "https://app.mem0.ai?utm_source=oss&utm_medium=vercel-ai-sdk-src",
-      title: "Mem0 Memories",
-      providerMetadata: {
-        mem0: {
-          memories: memories,
-          memoriesText: memories
-            ?.map((memory: any) => memory?.memory)
-            .join("\n\n"),
-        },
-      },
-    };
+    const mem0Source = this.createMem0Source(memories);
 
     return {
       ...ans,
@@ -151,7 +156,7 @@ export class Mem0GenericLanguageModel implements LanguageModelV3 {
 
       const selector = new Mem0ClassSelector(this.modelId, settings, this.provider_config);
 
-      const { messagesPrompts: updatedPrompts } = await this.processMemories(options.prompt, mem0Config);
+      const { memories, messagesPrompts: updatedPrompts } = await this.processMemories(options.prompt, mem0Config);
 
       const baseModel = selector.createProvider();
 
@@ -160,8 +165,39 @@ export class Mem0GenericLanguageModel implements LanguageModelV3 {
         prompt: updatedPrompts,
       });
 
+      if (!memories || memories.length === 0) {
+        return streamResponse;
+      }
+
+      const mem0Source = this.createMem0Source(memories);
+      let sourceEmitted = false;
+      const stream = streamResponse.stream.pipeThrough(
+        new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
+          transform(chunk, controller) {
+            if (chunk.type === "finish" && !sourceEmitted) {
+              controller.enqueue(mem0Source);
+              sourceEmitted = true;
+            }
+            controller.enqueue(chunk);
+            if (chunk.type === "stream-start" && !sourceEmitted) {
+              controller.enqueue(mem0Source);
+              sourceEmitted = true;
+            }
+          },
+          flush(controller) {
+            if (!sourceEmitted) {
+              controller.enqueue(mem0Source);
+              sourceEmitted = true;
+            }
+          },
+        }),
+      );
+
       // Return the full stream response, preserving all V3 fields (warnings, etc.)
-      return streamResponse;
+      return {
+        ...streamResponse,
+        stream,
+      };
     } catch (error) {
       console.error("Error in doStream:", error);
       throw new Error("Streaming failed or method not implemented.");
