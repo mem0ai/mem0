@@ -78,6 +78,8 @@ class LiteLLM(LLMBase):
             "temperature": self.config.temperature,
             "top_p": self.config.top_p,
         }
+        if self.config.api_key:
+            params["api_key"] = self.config.api_key
         if self._uses_max_completion_tokens(self.config.model):
             params["max_completion_tokens"] = self.config.max_tokens
         else:
