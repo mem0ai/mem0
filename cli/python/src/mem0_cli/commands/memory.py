@@ -645,18 +645,28 @@ def cmd_delete_all(
         return
 
     if dry_run:
-        # List matching memories and show count
+        # List matching memories and show count. Page through every page —
+        # a single fetch returns at most one page (100), which understates
+        # the count while the actual delete removes all matches.
         try:
-            results = backend.list_memories(
-                user_id=user_id,
-                agent_id=agent_id,
-                app_id=app_id,
-                run_id=run_id,
-            )
+            count = 0
+            page = 1
+            while True:
+                results = backend.list_memories(
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    app_id=app_id,
+                    run_id=run_id,
+                    page=page,
+                    page_size=100,
+                )
+                count += len(results)
+                if len(results) < 100:
+                    break
+                page += 1
         except Exception as e:
             print_error(err_console, str(e))
             raise typer.Exit(1) from None
-        count = len(results)
         print_info(console, f"Would delete {count} memor{'y' if count == 1 else 'ies'}.")
         print_info(console, "No changes made (dry run).")
         return

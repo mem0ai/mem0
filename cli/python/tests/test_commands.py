@@ -750,6 +750,44 @@ class TestUpdateCommand:
 
 
 class TestDeleteCommand:
+    class _PaginatedBackend:
+        """Simulates platform pagination: total 250 records, max 100 per page."""
+
+        total = 250
+
+        def list_memories(self, *, page: int = 1, page_size: int = 100, **_kw):
+            start = (page - 1) * page_size
+            end = min(start + page_size, self.total)
+            return [{"id": f"m{i}"} for i in range(start, end)]
+
+        def delete(self, **_kw):
+            return {"status": "deleted"}
+
+    def test_delete_dry_run_counts_across_all_pages(self):
+        # The dry-run count must reflect every matching memory, not just the
+        # first page. A single-page fetch caps the count at page_size (100)
+        # while the actual delete removes all 250 — the user would base a
+        # destructive decision on a wrong number.
+        backend = self._PaginatedBackend()
+        console, buf = _make_console()
+        err_console, _err_buf = _make_err_console()
+        with (
+            patch("mem0_cli.commands.memory.console", console),
+            patch("mem0_cli.commands.memory.err_console", err_console),
+        ):
+            cmd_delete_all(
+                backend,
+                force=True,
+                dry_run=True,
+                user_id="alice",
+                agent_id=None,
+                app_id=None,
+                run_id=None,
+                output="text",
+            )
+        output = buf.getvalue()
+        assert "250" in output, f"Dry run undercounted: {output!r}"
+
     def test_delete_single(self, mock_backend):
         console, buf = _make_console()
         err_console, _err_buf = _make_err_console()
