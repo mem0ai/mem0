@@ -1,7 +1,7 @@
 import os
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class TurbopufferConfig(BaseModel):
@@ -18,6 +18,13 @@ class TurbopufferConfig(BaseModel):
         None,
         description="Additional parameters for Turbopuffer client",
     )
+
+    @field_validator("batch_size")
+    @classmethod
+    def validate_batch_size(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("batch_size must be a positive integer")
+        return value
 
     @model_validator(mode="before")
     @classmethod
