@@ -126,6 +126,7 @@ def cmd_import(
 
     added = 0
     failed = 0
+    errors: list[str] = []
     _start = _time.perf_counter()
     for item in track(
         data, description=f"[{DIM_COLOR}]Importing memories...[/]", console=err_console
@@ -142,21 +143,30 @@ def cmd_import(
                 metadata=item.get("metadata"),
             )
             added += 1
-        except Exception:
+        except Exception as e:
             failed += 1
+            errors.append(str(e))
     _elapsed = _time.perf_counter() - _start
 
     if output in ("json", "agent"):
         scope = {k: v for k, v in {"user_id": user_id, "agent_id": agent_id}.items() if v}
+        envelope_data: dict = {"added": added, "failed": failed}
+        if errors:
+            envelope_data["errors"] = errors
         format_agent_envelope(
             console,
             command="import",
-            data={"added": added, "failed": failed},
+            data=envelope_data,
             scope=scope or None,
             duration_ms=int(_elapsed * 1000),
         )
+        if failed:
+            raise typer.Exit(1) from None
         return
 
     print_success(err_console, f"Imported {added} memories ({_elapsed:.2f}s)")
     if failed:
+        for error in errors:
+            print_error(err_console, f"- {error}")
         print_error(err_console, f"{failed} memories failed to import.")
+        raise typer.Exit(1) from None
