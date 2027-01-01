@@ -333,14 +333,13 @@ class FAISS(VectorStoreBase):
             self: The FAISS instance.
         """
         distance_strategy = distance or self.distance_strategy
-
-        # Create index based on distance strategy
-        if distance_strategy.lower() == "inner_product" or distance_strategy.lower() == "cosine":
+        if distance_strategy.lower() in {"inner_product", "cosine"}:
             self.index = faiss.IndexFlatIP(self.embedding_model_dims)
         else:
             self.index = faiss.IndexFlatL2(self.embedding_model_dims)
 
         self.collection_name = name
+        self.distance_strategy = distance_strategy
 
         self._save()
 
