@@ -453,6 +453,22 @@ class PGVector(VectorStoreBase):
             return cur.rowcount > 0
 
 
+    def get_by_ids(self, ids, filters=None):
+        """Read linked payloads using the same filter as vector search."""
+        if not ids:
+            return []
+        self._ensure_collection()
+        conditions, params = _build_filter_conditions(filters)
+        conditions.insert(0, "id = ANY(%s::uuid[])")
+        with self._get_cursor() as cur:
+            cur.execute(
+                sql.SQL("SELECT id, payload FROM {} WHERE " + " AND ".join(conditions)).format(self._col()),
+                (ids, *params),
+            )
+            return [
+                OutputData(id=str(memory_id), score=None, payload=payload) for memory_id, payload in cur.fetchall()
+            ]
+
     def get(self, vector_id: str) -> OutputData:
         """
         Retrieve a vector by ID.

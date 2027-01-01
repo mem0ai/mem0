@@ -242,6 +242,27 @@ describe("PGVector", () => {
     );
   });
 
+  test("filters linked IDs and metadata in one parameterized query", async () => {
+    const store = new PGVector({
+      collectionName: "memories",
+      connectionString: "postgresql://postgres:postgres@localhost:5432/db",
+      embeddingModelDims: 3,
+      dimension: 3,
+    } as any);
+    await store.initialize();
+    const query = (store as any).client.query;
+    query.mockClear();
+    const ids = ["a", "b"];
+    await store.getByIds(ids, { user_id: "u", priority: { gte: 2 } });
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "id = ANY($1::uuid[]) AND payload->>'user_id' = $2 AND (payload->>'priority')::numeric >= $3",
+      ),
+      [ids, "u", 2],
+    );
+  });
+
   test("update returns rowCount > 0 and only ever issues an UPDATE", async () => {
     const store = new PGVector({
       collectionName: "memories",

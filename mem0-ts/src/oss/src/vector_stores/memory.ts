@@ -115,6 +115,14 @@ export class MemoryVectorStore implements VectorStore {
       return value.includes(payloadValue);
     }
 
+    // A range such as { gte: 2, lte: 4 } must satisfy both bounds.
+    const operators = Object.entries(value);
+    if (operators.length > 1) {
+      return operators.every(([op, operand]) =>
+        this.matchFieldCondition(payload, key, { [op]: operand }),
+      );
+    }
+
     // Handle comparison operators
     if ("eq" in value) {
       return payloadValue === value.eq;
@@ -161,7 +169,10 @@ export class MemoryVectorStore implements VectorStore {
    * Filter a vector by the given filters.
    * Supports logical operators (AND, OR, NOT) and comparison operators.
    */
-  private filterVector(vector: MemoryVector, filters?: SearchFilters): boolean {
+  private filterVector(
+    vector: Pick<MemoryVector, "payload">,
+    filters?: SearchFilters,
+  ): boolean {
     if (!filters || Object.keys(filters).length === 0) return true;
 
     // Normalize $or/$not/$and → OR/NOT/AND
@@ -392,6 +403,23 @@ export class MemoryVectorStore implements VectorStore {
 
     results.sort((a, b) => (b.score || 0) - (a.score || 0));
     return results.slice(0, topK);
+  }
+
+  async getByIds(
+    ids: string[],
+    filters?: SearchFilters,
+  ): Promise<VectorStoreResult[]> {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`SELECT id, payload FROM vectors WHERE id IN (${placeholders})`)
+      .all(...ids) as Array<{ id: string; payload: string }>;
+    return rows
+      .map(({ id, payload }) => ({
+        id,
+        payload: this.normalizePayload(JSON.parse(payload)),
+      }))
+      .filter((row) => this.filterVector(row, filters));
   }
 
   async get(vectorId: string): Promise<VectorStoreResult | null> {

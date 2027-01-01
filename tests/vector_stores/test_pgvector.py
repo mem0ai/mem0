@@ -37,6 +37,20 @@ class TestPGVector(unittest.TestCase):
         self.test_payloads = [{"key": "value1"}, {"key": "value2"}]
         self.test_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
 
+    def test_get_by_ids_applies_filters_in_one_query(self):
+        store = PGVector.__new__(PGVector)
+        store.collection_name = "test_collection"
+        self.mock_cursor.fetchall.return_value = [(self.test_ids[1], {"data": "linked"})]
+        with patch.object(store, "_ensure_collection"), patch.object(store, "_get_cursor") as cursor:
+            cursor.return_value.__enter__.return_value = self.mock_cursor
+            hits = store.get_by_ids(self.test_ids, {"user_id": "u", "priority": {"gte": 2}})
+
+        self.mock_cursor.execute.assert_called_once()
+        query, params = self.mock_cursor.execute.call_args.args
+        self.assertIn("id = ANY(%s::uuid[]) AND", str(query))
+        self.assertEqual(params, (self.test_ids, "user_id", "u", "priority", 2.0))
+        self.assertEqual([hit.id for hit in hits], self.test_ids[1:])
+
     @patch('mem0.vector_stores.pgvector.PSYCOPG_VERSION', 3)
     @patch('mem0.vector_stores.pgvector.ConnectionPool')
     def test_init_with_individual_params_psycopg3(self, mock_psycopg_pool):

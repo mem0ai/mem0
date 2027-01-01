@@ -78,6 +78,29 @@ function makeStore(client: MockClient): Qdrant {
   return new Qdrant({ client: client as any, ...BASE_CONFIG });
 }
 
+it("intersects linked IDs with the full Qdrant search filter", async () => {
+  const client = buildMockClient();
+  const store = makeStore(client);
+  const ids = ["a", "b"];
+  await store.getByIds(ids, { user_id: "u", priority: { gte: 2 } });
+  expect(client.scroll).toHaveBeenCalledWith("test_memories", {
+    filter: {
+      must: [
+        { has_id: ids },
+        {
+          must: [
+            { key: "user_id", match: { value: "u" } },
+            { key: "priority", range: { gte: 2 } },
+          ],
+        },
+      ],
+    },
+    limit: 2,
+    with_payload: true,
+    with_vector: false,
+  });
+});
+
 describe("Qdrant BM25 keyword search — collection setup", () => {
   it("creates the main collection with the bm25 sparse slot (modifier idf)", async () => {
     const client = buildMockClient();

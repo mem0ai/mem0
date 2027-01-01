@@ -1,10 +1,10 @@
 import pytest
 
 from mem0.utils.scoring import (
+    ENTITY_BOOST_WEIGHT,
     get_bm25_params,
     normalize_bm25,
     score_and_rank,
-    ENTITY_BOOST_WEIGHT,
 )
 
 
@@ -52,23 +52,22 @@ class TestNormalizeBm25:
 
 class TestScoreAndRank:
     def test_semantic_only(self):
-        results = [
-            {"id": "a", "score": 0.9, "payload": {"data": "mem a"}},
-            {"id": "b", "score": 0.5, "payload": {"data": "mem b"}},
-        ]
-        scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
+        candidates = {
+            "a": {"semantic_score": 0.9, "bm25_score": 0.0, "payload": {"data": "mem a"}},
+            "b": {"semantic_score": 0.5, "bm25_score": 0.0, "payload": {"data": "mem b"}},
+        }
+        scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=10)
         assert len(scored) == 2
         # With no BM25/entity, max_possible=1.0, so scores stay the same
         assert scored[0]["score"] == pytest.approx(0.9)
         assert scored[1]["score"] == pytest.approx(0.5)
 
     def test_semantic_plus_bm25(self):
-        results = [
-            {"id": "a", "score": 0.8, "payload": {"data": "mem a"}},
-            {"id": "b", "score": 0.6, "payload": {"data": "mem b"}},
-        ]
-        bm25 = {"a": 0.3, "b": 0.9}
-        scored = score_and_rank(results, bm25, {}, threshold=0.1, top_k=10)
+        candidates = {
+            "a": {"semantic_score": 0.8, "bm25_score": 0.3, "payload": {"data": "mem a"}},
+            "b": {"semantic_score": 0.6, "bm25_score": 0.9, "payload": {"data": "mem b"}},
+        }
+        scored = score_and_rank(candidates, {}, has_bm25=True, threshold=0.1, top_k=10)
         # max_possible = 2.0 (semantic + bm25)
         # a: (0.8 + 0.3) / 2.0 = 0.55
         # b: (0.6 + 0.9) / 2.0 = 0.75
@@ -78,66 +77,83 @@ class TestScoreAndRank:
         assert scored[1]["score"] == pytest.approx(0.55)
 
     def test_all_three_signals(self):
-        results = [{"id": "a", "score": 0.8, "payload": {"data": "mem a"}}]
-        bm25 = {"a": 0.6}
+        candidates = {"a": {"semantic_score": 0.8, "bm25_score": 0.6, "payload": {"data": "mem a"}}}
         entity = {"a": 0.3}
-        scored = score_and_rank(results, bm25, entity, threshold=0.1, top_k=10)
+        scored = score_and_rank(candidates, entity, has_bm25=True, threshold=0.1, top_k=10)
         # max_possible = 2.5
         expected = (0.8 + 0.6 + 0.3) / 2.5
         assert scored[0]["score"] == pytest.approx(expected)
 
-    def test_threshold_gates_on_semantic(self):
-        results = [
-            {"id": "a", "score": 0.05, "payload": {"data": "mem a"}},  # Below threshold
-            {"id": "b", "score": 0.5, "payload": {"data": "mem b"}},
-        ]
-        bm25 = {"a": 0.99}  # High BM25 shouldn't save it
-        scored = score_and_rank(results, bm25, {}, threshold=0.1, top_k=10)
-        assert len(scored) == 1
-        assert scored[0]["id"] == "b"
+    def test_threshold_accepts_any_individual_signal(self):
+        candidates = {
+            "a": {"semantic_score": 0.05, "bm25_score": 0.99, "payload": {"data": "mem a"}},
+            "b": {"semantic_score": 0.5, "bm25_score": 0.0, "payload": {"data": "mem b"}},
+            "c": {"semantic_score": None, "bm25_score": 0.0, "payload": {"data": "mem c"}},
+            "d": {"semantic_score": 0.05, "bm25_score": 0.09, "payload": {"data": "mem d"}},
+        }
+        entity = {"c": 0.1, "d": 0.09}
+        scored = score_and_rank(candidates, entity, has_bm25=True, threshold=0.1, top_k=10)
+        assert [hit["id"] for hit in scored] == ["a", "b", "c"]
 
     def test_top_k_limit(self):
-        results = [{"id": str(i), "score": 0.5, "payload": {}} for i in range(20)]
-        scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=5)
+        candidates = {str(i): {"semantic_score": 0.5, "bm25_score": 0.0, "payload": {}} for i in range(20)}
+        scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=5)
         assert len(scored) == 5
 
     def test_adaptive_divisor_semantic_only(self):
-        results = [{"id": "a", "score": 0.8, "payload": {}}]
-        scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
+        candidates = {"a": {"semantic_score": 0.8, "bm25_score": 0.0, "payload": {}}}
+        scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=10)
         # max_possible = 1.0 (no bm25, no entity)
         assert scored[0]["score"] == pytest.approx(0.8)
 
     def test_adaptive_divisor_semantic_plus_entity(self):
-        results = [{"id": "a", "score": 0.8, "payload": {}}]
+        candidates = {"a": {"semantic_score": 0.8, "bm25_score": 0.0, "payload": {}}}
         entity = {"a": 0.3}
-        scored = score_and_rank(results, {}, entity, threshold=0.1, top_k=10)
+        scored = score_and_rank(candidates, entity, has_bm25=False, threshold=0.1, top_k=10)
         # max_possible = 1.5 (semantic + entity)
         expected = (0.8 + 0.3) / 1.5
         assert scored[0]["score"] == pytest.approx(expected)
 
     def test_empty_results(self):
-        scored = score_and_rank([], {}, {}, threshold=0.1, top_k=10)
+        scored = score_and_rank({}, {}, has_bm25=False, threshold=0.1, top_k=10)
         assert scored == []
 
     def test_none_score_treated_as_zero(self):
         """Defensive: score=None must not crash on None < threshold comparison."""
-        results = [{"id": "a", "score": None, "payload": {"data": "mem a"}}]
+        candidates = {"a": {"semantic_score": None, "bm25_score": 0.0, "payload": {"data": "mem a"}}}
         # Should not raise TypeError; None score is treated as 0.0 and filtered out
-        scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
+        scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=10)
         assert scored == []
 
+    @pytest.mark.parametrize(
+        ("bm25_score", "entity_boosts", "expected_score"),
+        [(0.8, {}, 0.4), (0.0, {"a": 0.5}, 1 / 3)],
+    )
+    def test_negative_similarity_preserves_independent_signal(self, bm25_score, entity_boosts, expected_score):
+        candidates = {"a": {"semantic_score": -1.0, "bm25_score": bm25_score, "payload": {"data": "memory"}}}
+        scored = score_and_rank(
+            candidates, entity_boosts, has_bm25=bool(bm25_score), threshold=0.1, top_k=1, explain=True
+        )
+        assert scored[0]["score"] == pytest.approx(expected_score)
+        details = scored[0]["score_details"]
+        assert details["semantic_score"] == -1.0
+        assert details["raw_score"] == pytest.approx(bm25_score + entity_boosts.get("a", 0.0))
+        assert details["final_score"] == scored[0]["score"]
+
+    def test_negative_similarity_alone_fails_even_at_zero_threshold(self):
+        candidates = {"a": {"semantic_score": -1.0, "bm25_score": 0.0, "payload": {"data": "memory"}}}
+        assert score_and_rank(candidates, {}, has_bm25=False, threshold=0.0, top_k=1) == []
+
     def test_score_clamped_to_1(self):
-        results = [{"id": "a", "score": 1.0, "payload": {}}]
-        bm25 = {"a": 1.0}
+        candidates = {"a": {"semantic_score": 1.0, "bm25_score": 1.0, "payload": {}}}
         entity = {"a": 0.5}
-        scored = score_and_rank(results, bm25, entity, threshold=0.1, top_k=10)
+        scored = score_and_rank(candidates, entity, has_bm25=True, threshold=0.1, top_k=10)
         assert scored[0]["score"] <= 1.0
 
     def test_explain_includes_score_details(self):
-        results = [{"id": "a", "score": 0.8, "payload": {"data": "mem a"}}]
-        bm25 = {"a": 0.6}
+        candidates = {"a": {"semantic_score": 0.8, "bm25_score": 0.6, "payload": {"data": "mem a"}}}
         entity = {"a": 0.3}
-        scored = score_and_rank(results, bm25, entity, threshold=0.1, top_k=10, explain=True)
+        scored = score_and_rank(candidates, entity, has_bm25=True, threshold=0.1, top_k=10, explain=True)
 
         details = scored[0]["score_details"]
         assert details == {
@@ -151,8 +167,8 @@ class TestScoreAndRank:
         }
 
     def test_score_details_are_omitted_by_default(self):
-        results = [{"id": "a", "score": 0.8, "payload": {"data": "mem a"}}]
-        scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
+        candidates = {"a": {"semantic_score": 0.8, "bm25_score": 0.0, "payload": {"data": "mem a"}}}
+        scored = score_and_rank(candidates, {}, has_bm25=False, threshold=0.1, top_k=10)
         assert "score_details" not in scored[0]
 
 
