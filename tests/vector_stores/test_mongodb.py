@@ -80,6 +80,20 @@ def test_insert(mongo_vector_fixture):
     mock_collection.insert_many.assert_called_once_with(expected_records)
 
 
+def test_insert_without_ids_generates_unique_ids(mongo_vector_fixture):
+    mongo_vector, mock_collection, _ = mongo_vector_fixture
+    vectors = [[0.1] * 1536, [0.2] * 1536]
+    payloads = [{"name": "vector1"}, {"name": "vector2"}]
+
+    mongo_vector.insert(vectors, payloads)
+
+    inserted_records = mock_collection.insert_many.call_args[0][0]
+    inserted_ids = [record["_id"] for record in inserted_records]
+    assert len(inserted_ids) == 2
+    assert all(isinstance(inserted_id, str) and inserted_id for inserted_id in inserted_ids)
+    assert len(set(inserted_ids)) == 2
+
+
 def test_search(mongo_vector_fixture):
     mongo_vector, mock_collection, _ = mongo_vector_fixture
     query_vector = [0.1] * 1536
