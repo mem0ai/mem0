@@ -25,8 +25,9 @@ class ElasticsearchConfig(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def validate_auth(cls, values: Dict[str, Any]) -> Dict[str, Any]:
-        # Check if either cloud_id or host/port is provided
-        if not values.get("cloud_id") and not values.get("host"):
+        # If host is omitted, allow the declared localhost default to apply.
+        # Reject only an explicitly empty host when cloud_id is unavailable.
+        if not values.get("cloud_id") and "host" in values and not values.get("host"):
             raise ValueError("Either cloud_id or host must be provided")
 
         # Check if authentication is provided
