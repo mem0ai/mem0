@@ -19,6 +19,7 @@ jest.mock("openai", () => {
   };
 });
 
+import { ConfigManager } from "../src/config/manager";
 import { HuggingFaceEmbedder } from "../src/embeddings/huggingface";
 
 const mockEmbedding = [0.1, 0.2, 0.3, 0.4, 0.5];
@@ -144,6 +145,30 @@ describe("HuggingFaceEmbedder (unit)", () => {
       await expect(embedder.embed("hello")).rejects.toThrow(
         /returned no embeddings/,
       );
+    });
+
+    it("preserves huggingfaceBaseUrl through ConfigManager.mergeConfig validation", () => {
+      const merged = ConfigManager.mergeConfig({
+        embedder: {
+          provider: "huggingface",
+          config: { huggingfaceBaseUrl: "http://localhost:3000/v1" },
+        },
+        vectorStore: {
+          provider: "memory",
+          config: { collectionName: "test" },
+        },
+        llm: {
+          provider: "openai",
+          config: { apiKey: "test-key" },
+        },
+      });
+
+      expect(merged.embedder.config.huggingfaceBaseUrl).toBe(
+        "http://localhost:3000/v1",
+      );
+      expect(
+        () => new HuggingFaceEmbedder(merged.embedder.config),
+      ).not.toThrow();
     });
   });
 });
