@@ -70,7 +70,7 @@ def chat(user_input, user_id):
 
     # Call LLM with memory context
     response = openai_client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[
             {"role": "system", "content": f"You're Ray, a running coach. Memories:\\n{context}"},
             {"role": "user", "content": user_input}
