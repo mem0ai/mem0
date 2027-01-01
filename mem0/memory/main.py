@@ -10,7 +10,7 @@ import uuid
 import warnings
 from copy import deepcopy
 from datetime import date, datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 
@@ -170,6 +170,32 @@ def _reject_top_level_entity_params(kwargs: Dict[str, Any], method_name: str) ->
             f"Top-level entity parameters {invalid_keys} are not supported in {method_name}(). "
             f"Use filters={{'user_id': '...'}} instead."
         )
+
+
+def _validate_message_items(messages: List[Any]) -> None:
+    """
+    Validate that every message in a list is a dict.
+
+    The public contract for add() accepts str, dict, or list[dict]. A list
+    containing a non-dict element (e.g. ["hello"]) would otherwise surface as
+    a bare AttributeError from parse_vision_messages instead of a validation
+    error, and before any skip-or-store logic could run.
+
+    Raises:
+        Mem0ValidationError: If any element of the list is not a dict.
+    """
+    for index, item in enumerate(messages):
+        if not isinstance(item, dict):
+            raise Mem0ValidationError(
+                message="messages must be str, dict, or list[dict]",
+                error_code="VALIDATION_003",
+                details={
+                    "item_index": index,
+                    "item_type": type(item).__name__,
+                    "valid_types": ["str", "dict", "list[dict]"],
+                },
+                suggestion="Every element of the messages list must be a dict, e.g. {'role': 'user', 'content': '...'}",
+            )
 
 
 def _validate_and_trim_entity_id(value: Optional[Any], name: str) -> Optional[str]:
@@ -849,6 +875,9 @@ class Memory(MemoryBase):
                 details={"provided_type": type(messages).__name__, "valid_types": ["str", "dict", "list[dict]"]},
                 suggestion="Convert your input to a string, dictionary, or list of dictionaries."
             )
+
+        if isinstance(messages, list):
+            _validate_message_items(messages)
 
         # TODO: Remove procedural-memory support in a future breaking release.
         # Remove memory_type and its helpers from Memory and AsyncMemory together.
@@ -2524,6 +2553,9 @@ class AsyncMemory(MemoryBase):
                 details={"provided_type": type(messages).__name__, "valid_types": ["str", "dict", "list[dict]"]},
                 suggestion="Convert your input to a string, dictionary, or list of dictionaries."
             )
+
+        if isinstance(messages, list):
+            _validate_message_items(messages)
 
         # TODO: Remove procedural-memory support in a future breaking release.
         # Remove memory_type and its helpers from Memory and AsyncMemory together.

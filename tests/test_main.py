@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mem0.configs.base import MemoryConfig
+from mem0.exceptions import ValidationError as Mem0ValidationError
 from mem0.memory.main import Memory, _validate_and_trim_entity_id
 
 
@@ -82,6 +83,28 @@ def test_add_stores_expiration_date(memory_instance):
         True,
         prompt=None,
     )
+
+
+@pytest.mark.parametrize("bad_item", ["hello", 42, None, ["nested"]])
+def test_add_rejects_non_dict_items_in_messages_list(memory_instance, bad_item):
+    """Regression: a list containing a non-dict item must raise Mem0ValidationError, not a bare AttributeError."""
+    memory_instance._add_to_vector_store = Mock(return_value=[])
+
+    with pytest.raises(Mem0ValidationError) as exc_info:
+        memory_instance.add(messages=[{"role": "user", "content": "valid"}, bad_item], user_id="test_user")
+
+    assert exc_info.value.details["item_index"] == 1
+    assert exc_info.value.details["item_type"] == type(bad_item).__name__
+    memory_instance._add_to_vector_store.assert_not_called()
+
+
+def test_add_rejects_non_dict_messages_list(memory_instance):
+    memory_instance._add_to_vector_store = Mock(return_value=[])
+
+    with pytest.raises(Mem0ValidationError):
+        memory_instance.add(messages=["hello"], user_id="test_user")
+
+    memory_instance._add_to_vector_store.assert_not_called()
 
 
 def test_get(memory_instance):
