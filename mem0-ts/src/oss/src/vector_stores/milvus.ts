@@ -274,6 +274,11 @@ export class Milvus implements VectorStore {
     ids: string[],
     payloads: Record<string, any>[],
   ): Promise<void> {
+    // The constructor warms up initialize() fire-and-forget; every operation
+    // still awaits it so writes never race collection creation and init
+    // failures surface to the caller instead of being swallowed (matches the
+    // Qdrant provider).
+    await this.initialize();
     const data = vectors.map((vector, idx) => {
       const metadata = payloads[idx] || {};
       const row: Record<string, any> = {
@@ -319,6 +324,7 @@ export class Milvus implements VectorStore {
     topK: number = 5,
     filters?: SearchFilters,
   ): Promise<VectorStoreResult[]> {
+    await this.initialize();
     const filter = this.createFilter(filters);
     const req: Record<string, any> = {
       collection_name: this.collectionName,
@@ -345,8 +351,12 @@ export class Milvus implements VectorStore {
     topK: number = 5,
     filters?: SearchFilters,
   ): Promise<VectorStoreResult[] | null> {
-    if (!this.hasBm25Schema) return null;
     try {
+      // Inside the try: init failure degrades to null like any other
+      // keyword-search failure (best-effort path). Must precede the
+      // hasBm25Schema check — that flag is only set once init has run.
+      await this.initialize();
+      if (!this.hasBm25Schema) return null;
       const filter = this.createFilter(filters);
       const res = await this.client.search({
         collection_name: this.collectionName,
@@ -365,6 +375,7 @@ export class Milvus implements VectorStore {
   }
 
   async get(vectorId: string): Promise<VectorStoreResult | null> {
+    await this.initialize();
     const res = await this.client.get({
       collection_name: this.collectionName,
       ids: [vectorId],
@@ -383,6 +394,7 @@ export class Milvus implements VectorStore {
     vector: number[],
     payload: Record<string, any>,
   ): Promise<void> {
+    await this.initialize();
     const row: Record<string, any> = {
       id: vectorId,
       vectors: vector,
@@ -396,6 +408,7 @@ export class Milvus implements VectorStore {
   }
 
   async delete(vectorId: string): Promise<void> {
+    await this.initialize();
     await this.client.delete({
       collection_name: this.collectionName,
       ids: [vectorId],
@@ -403,6 +416,7 @@ export class Milvus implements VectorStore {
   }
 
   async deleteCol(): Promise<void> {
+    await this.initialize();
     await this.client.dropCollection({
       collection_name: this.collectionName,
     });
@@ -412,6 +426,7 @@ export class Milvus implements VectorStore {
     filters?: SearchFilters,
     topK: number = 100,
   ): Promise<[VectorStoreResult[], number]> {
+    await this.initialize();
     const filter = this.createFilter(filters);
     const res = await this.client.query({
       collection_name: this.collectionName,

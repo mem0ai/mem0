@@ -18,7 +18,14 @@ class FakeMilvusClient {
   // Allow tests to script search responses.
   public searchResponse: any = { results: [] };
 
-  constructor(opts?: { existing?: string[]; bm25?: string[] }) {
+  constructor(opts?: {
+    existing?: string[];
+    bm25?: string[];
+    // Script the server being slow/unreachable during init — used by the
+    // initialization-ordering regression tests below.
+    delayHasCollectionMs?: number;
+    failHasCollection?: Error;
+  }) {
     // Legacy dense-only collections: no text/sparse fields.
     for (const c of opts?.existing || []) {
       this.collections.add(c);
@@ -31,10 +38,21 @@ class FakeMilvusClient {
       this.store[c] = {};
       this.fieldNames[c] = ["id", "vectors", "metadata", "text", "sparse"];
     }
+    this.delayHasCollectionMs = opts?.delayHasCollectionMs;
+    this.failHasCollection = opts?.failHasCollection;
   }
+
+  private delayHasCollectionMs?: number;
+  private failHasCollection?: Error;
 
   async hasCollection({ collection_name }: any) {
     this.calls.push({ method: "hasCollection", args: { collection_name } });
+    if (this.failHasCollection) throw this.failHasCollection;
+    if (this.delayHasCollectionMs) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, this.delayHasCollectionMs),
+      );
+    }
     return { value: this.collections.has(collection_name) };
   }
 
@@ -549,5 +567,55 @@ describe("Milvus vector store (TS OSS SDK)", () => {
     await store.insert([[1, 2, 3]], ["a"], [{ data: "d" }]);
     const insertCall = client.calls.find((c) => c.method === "insert")!;
     expect(insertCall.args.data[0].text).toBe("d");
+  });
+});
+
+describe("Milvus initialization ordering (regression)", () => {
+  function makeStore(client: FakeMilvusClient, overrides: any = {}) {
+    return new Milvus({
+      client,
+      collectionName: "mem0",
+      embeddingModelDims: 3,
+      ...overrides,
+    });
+  }
+
+  it("awaits initialize() before the first write", async () => {
+    // The constructor kicks off initialize() fire-and-forget. With the server
+    // slow to answer hasCollection, a write issued immediately after
+    // construction must still wait for init (collection creation) to finish
+    // first — otherwise it targets a collection that does not exist yet.
+    const client = new FakeMilvusClient({ delayHasCollectionMs: 50 });
+    const store = makeStore(client);
+
+    await store.insert([0.1, 0.2, 0.3], ["m1"], [{ data: "hello" }]);
+
+    expect(client.store["mem0"]["m1"]).toBeDefined();
+    const createIdx = client.calls.findIndex(
+      (c) => c.method === "createCollection",
+    );
+    const writeIdx = client.calls.findIndex(
+      (c) => c.method === "insert" || c.method === "upsert",
+    );
+    expect(createIdx).toBeGreaterThanOrEqual(0);
+    expect(createIdx).toBeLessThan(writeIdx);
+  });
+
+  it("propagates init failures to the first operation instead of swallowing them", async () => {
+    // If the server is unreachable at construction time the fire-and-forget
+    // initialize() only logs; the failure must still surface (and reject) on
+    // the first real operation instead of every subsequent call silently
+    // hitting a missing collection.
+    const client = new FakeMilvusClient({
+      failHasCollection: new Error("connection refused"),
+    });
+    const store = makeStore(client);
+
+    await expect(
+      store.insert([0.1, 0.2, 0.3], ["m1"], [{ data: "hello" }]),
+    ).rejects.toThrow("connection refused");
+    expect(
+      client.calls.some((c) => c.method === "insert" || c.method === "upsert"),
+    ).toBe(false);
   });
 });
