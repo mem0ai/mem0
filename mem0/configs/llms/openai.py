@@ -27,6 +27,7 @@ class OpenAIConfig(BaseLlmConfig):
         openai_base_url: Optional[str] = None,
         models: Optional[List[str]] = None,
         route: Optional[str] = "fallback",
+        vercel_ai_gateway_base_url: Optional[str] = None,
         openrouter_base_url: Optional[str] = None,
         site_url: Optional[str] = None,
         app_name: Optional[str] = None,
@@ -83,6 +84,7 @@ class OpenAIConfig(BaseLlmConfig):
         self.openai_base_url = openai_base_url
         self.models = models
         self.route = route
+        self.vercel_ai_gateway_base_url = vercel_ai_gateway_base_url
         self.openrouter_base_url = openrouter_base_url
         self.site_url = site_url
         self.app_name = app_name
