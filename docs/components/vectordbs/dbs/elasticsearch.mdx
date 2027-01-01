@@ -32,8 +32,10 @@ config = {
         "provider": "elasticsearch",
         "config": {
             "collection_name": "mem0",
-            "host": "localhost",
+            "host": "http://localhost",
             "port": 9200,
+            "user": "elastic",
+            "password": "changeme",
             "embedding_model_dims": 1536
         }
     }
@@ -86,23 +88,25 @@ await memory.add(messages, { userId: "alice", metadata: { category: "movies" } }
 </CodeGroup>
 
 <Note>
-  The TypeScript SDK uses camelCase config keys: `collectionName`, `embeddingModelDims`, `cloudId`, `apiKey`, `useSsl`, `verifyCerts`, `caCerts`, `autoCreateIndex`, and `username` (in place of the Python `user`). `collectionName` and `embeddingModelDims` are required. Because the vector store embeds text with your configured embedder before writing, set an `embedder` in the config as shown above.
+  In Python, `host` must include the `http://` or `https://` scheme for `elasticsearch>=8.0.0` (for example, `"http://localhost"`), and you must provide either `user` and `password` (for self-hosted basic auth) or `cloud_id` and `api_key` (for Elastic Cloud).
+
+  The TypeScript SDK uses camelCase config keys (`collectionName`, `embeddingModelDims`, `cloudId`, `apiKey`, `useSsl`, `verifyCerts`, `caCerts`, `autoCreateIndex`, and `username` in place of the Python `user`), expects a bare hostname in `host` (since it prepends `https://` or `http://` from `useSsl`), and does not require auth credentials when talking to an unauthenticated local node. `collectionName` and `embeddingModelDims` are required. Because the vector store embeds text with your configured embedder before writing, set an `embedder` in the config as shown above.
 </Note>
 
 ### Config
 
 Here are the parameters available for configuring Elasticsearch:
 
-| Parameter              | Description                                        | Default Value |
-| ---------------------- | -------------------------------------------------- | ------------- |
-| `collection_name`      | The name of the index to store the vectors         | `mem0`        |
-| `embedding_model_dims` | Dimensions of the embedding model                  | `1536`        |
-| `host`                 | The host where the Elasticsearch server is running | `localhost`   |
-| `port`                 | The port where the Elasticsearch server is running | `9200`        |
-| `cloud_id`             | Cloud ID for Elastic Cloud deployment              | `None`        |
-| `api_key`              | API key for authentication                         | `None`        |
-| `user`                 | Username for basic authentication                  | `None`        |
-| `password`             | Password for basic authentication                  | `None`        |
+| Parameter              | Description                                                        | Default Value |
+| ---------------------- | ------------------------------------------------------------------ | ------------- |
+| `collection_name`      | The name of the index to store the vectors                         | `mem0`        |
+| `embedding_model_dims` | Dimensions of the embedding model                                  | `1536`        |
+| `host`                 | Elasticsearch URL with scheme in Python (e.g. `http://localhost`)  | `localhost`   |
+| `port`                 | The port where the Elasticsearch server is running                 | `9200`        |
+| `cloud_id`             | Cloud ID for Elastic Cloud deployment                              | `None`        |
+| `api_key`              | API key for Elastic Cloud authentication (used with `cloud_id`)    | `None`        |
+| `user`                 | Username for basic authentication                                  | `None`        |
+| `password`             | Password for basic authentication                                  | `None`        |
 | `use_ssl`              | Whether to use SSL for the connection              | `True`        |
 | `ca_certs`             | Path to CA bundle for SSL certificate verification | `None`        |
 | `verify_certs`         | Whether to verify SSL certificates                 | `True`        |
@@ -135,10 +139,11 @@ from mem0 import Memory
 
 def custom_search_query(query: List[float], limit: int, filters: Optional[Dict]) -> Dict:
     return {
+        "size": limit,
         "knn": {
-            "field": "vector", 
-            "query_vector": query, 
-            "k": limit, 
+            "field": "vector",
+            "query_vector": query,
+            "k": limit,
             "num_candidates": limit * 2
         }
     }
@@ -150,13 +155,17 @@ config = {
         "provider": "elasticsearch",
         "config": {
             "collection_name": "mem0",
-            "host": "localhost",
+            "host": "http://localhost",
             "port": 9200,
+            "user": "elastic",
+            "password": "changeme",
             "embedding_model_dims": 1536,
             "custom_search_query": custom_search_query
         }
     }
 }
+
+m = Memory.from_config(config)
 ```
 It should be a function that takes the following parameters:
 - `query`: a query vector used in `Memory.search`
