@@ -785,3 +785,44 @@ class TestCosineNormalization:
 
             assert results[0].id == "x"
             assert results[0].score == pytest.approx(1.0, abs=1e-5)
+
+
+class TestLoadFailureRecovery:
+    """A damaged store must not return the wrong memory or destroy the surviving file."""
+
+    @staticmethod
+    def _store(path):
+        return FAISS(collection_name="mem", path=str(path), embedding_model_dims=2)
+
+    @pytest.mark.parametrize("damaged", ["mem.json", "mem.faiss"])
+    def test_recovers_and_keeps_old_files(self, tmp_path, damaged):
+        path = tmp_path / "store"
+        self._store(path).insert([[1.0, 0.0], [0.0, 1.0]], [{"data": "a"}, {"data": "b"}], ["a", "b"])
+        (path / damaged).write_bytes((path / damaged).read_bytes()[:10])
+        before = {name: (path / name).read_bytes() for name in ("mem.json", "mem.faiss")}
+
+        store = self._store(path)
+        assert store.index.ntotal == 0
+        store.insert([[1.0, 1.0]], [{"data": "c"}], ["c"])
+
+        assert [hit.id for hit in store.search("", [1.0, 1.0], top_k=1)] == ["c"]
+        assert [hit.id for hit in self._store(path).search("", [1.0, 1.0], top_k=1)] == ["c"]
+        for name, content in before.items():
+            assert (path / f"{name}.corrupt").read_bytes() == content
+
+    def test_interrupted_save_keeps_previous_files(self, tmp_path):
+        path = tmp_path / "store"
+        store = self._store(path)
+        store.insert([[1.0, 0.0]], [{"data": "a"}], ["a"])
+
+        with patch("mem0.vector_stores.faiss.json.dump", side_effect=OSError("disk full")):
+            store.insert([[0.0, 1.0]], [{"data": "b"}], ["b"])
+
+        reloaded = self._store(path)
+        assert reloaded.index.ntotal == 1
+        assert [hit.id for hit in reloaded.search("", [1.0, 0.0], top_k=1)] == ["a"]
+
+    def test_save_flushes_docstore_before_replacing(self, tmp_path):
+        with patch("mem0.vector_stores.faiss.os.fsync") as fsync:
+            self._store(tmp_path / "store")
+        fsync.assert_called_once()
