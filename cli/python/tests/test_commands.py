@@ -365,6 +365,37 @@ class TestAddCommand:
         assert call_kwargs["custom_categories"] == [{"prefs": "user preferences"}]
 
 
+class TestExpiresValidation:
+    @pytest.mark.parametrize("expires", ["2099-02-30", "2099-13-01", "0000-01-01"])
+    def test_add_rejects_impossible_calendar_date(self, mock_backend, expires):
+        console, _buf = _make_console()
+        err_console, err_buf = _make_err_console()
+        with (
+            patch("mem0_cli.commands.memory.console", console),
+            patch("mem0_cli.commands.memory.err_console", err_console),
+            pytest.raises(TyperExit) as exc_info,
+        ):
+            cmd_add(
+                mock_backend,
+                "test",
+                user_id="alice",
+                agent_id=None,
+                app_id=None,
+                run_id=None,
+                messages=None,
+                file=None,
+                metadata=None,
+                immutable=False,
+                no_infer=False,
+                expires=expires,
+                categories=None,
+                output="text",
+            )
+        assert exc_info.value.exit_code == 1
+        assert "--expires" in err_buf.getvalue()
+        mock_backend.add.assert_not_called()
+
+
 class TestAddDeduplicatesPending:
     """Ensure duplicate PENDING entries with the same event_id are collapsed."""
 
