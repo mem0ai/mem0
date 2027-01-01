@@ -80,4 +80,19 @@ describe("LMStudioEmbedder (unit)", () => {
     expect(mockCreate.mock.calls[0][0].input).toEqual(["text1", "text2"]);
     expect(result).toEqual(mockBatch);
   });
+
+  it("embedBatch() rejects when the response count does not match the inputs", async () => {
+    mockCreate.mockResolvedValueOnce({
+      data: [{ embedding: mockEmbedding }],
+    });
+
+    const embedder = new LMStudioEmbedder({
+      model: "test-model",
+      baseURL: "http://localhost:1234/v1",
+    });
+
+    await expect(embedder.embedBatch(["text1", "text2"])).rejects.toThrow(
+      "returned 1 embeddings for 2 texts",
+    );
+  });
 });
