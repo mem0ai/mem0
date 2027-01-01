@@ -16,7 +16,7 @@ Mem0 mirrors the OpenAI client interface so you can plug memories into existing 
 ## Feature
 
 - **Drop-in client:** `client.chat.completions.create(...)` works the same as OpenAI’s method signatures.
-- **Shared parameters:** Mem0 accepts `messages`, `model`, and optional memory-scoping fields (`user_id`, `agent_id`, `run_id`).
+- **Shared parameters:** Mem0 accepts `messages`, `model`, and memory-scoping fields (`user_id`, `agent_id`, `run_id`). At least one scope field is required.
 - **Memory-aware responses:** Each call saves relevant facts so future prompts automatically reflect past conversations.
 - **OSS parity:** Use the same API surface whether you call the hosted proxy or the OSS configuration.
 
@@ -27,6 +27,10 @@ Mem0 mirrors the OpenAI client interface so you can plug memories into existing 
 ---
 
 ## Configure it
+
+<Note>
+  Both the managed proxy and the OSS client require at least one of `user_id`, `agent_id`, or `run_id`. The request raises `ValueError` before calling the model when all three are omitted.
+</Note>
 
 ### Call the managed Mem0 proxy
 
@@ -69,7 +73,8 @@ client = Mem0(config=config)
 
 chat_completion = client.chat.completions.create(
     messages=[{"role": "user", "content": "What's the capital of France?"}],
-    model="gpt-5-mini"
+    model="gpt-5-mini",
+    user_id="alice"
 )
 ```
 
@@ -115,7 +120,7 @@ print(response.choices[0].message.content)
 
 ## Best practices
 
-1. **Scope context intentionally:** Pass identifiers only when you want conversations to persist; skip them for one-off calls.
+1. **Scope context intentionally:** Always provide at least one identifier. Use a stable `user_id` or `agent_id` for persistent context, or a unique `run_id` for one-off calls.
 2. **Log memory usage:** Inspect `response.metadata.memories` (if enabled) to see which facts the model recalled.
 3. **Reuse middleware:** Point your existing OpenAI client wrappers to the Mem0 proxy URL to avoid code drift.
 4. **Handle fallbacks:** Keep a code path for plain OpenAI calls in case Mem0 is unavailable, then resync memory later.
@@ -123,6 +128,8 @@ print(response.choices[0].message.content)
 ---
 
 ## Parameter reference
+
+Provide at least one of `user_id`, `agent_id`, or `run_id` on every request.
 
 | Parameter | Type | Purpose |
 | --- | --- | --- |
