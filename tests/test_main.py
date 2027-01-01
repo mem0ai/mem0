@@ -561,3 +561,26 @@ class TestSearchParamValidation:
             result = memory_instance.search("test", filters={"user_id": "test"}, top_k=0)
 
         assert "results" in result
+
+    def test_get_all_top_k_zero_returns_empty(self, memory_instance):
+        """Memory.get_all and AsyncMemory.get_all with top_k=0 should return empty results."""
+        import asyncio
+        from types import SimpleNamespace
+        from mem0.memory.main import AsyncMemory
+
+        stored = SimpleNamespace(
+            id="mem-1",
+            payload={"data": "hello", "user_id": "u1"},
+        )
+        memory_instance.vector_store.list = Mock(return_value=[[stored]])
+        assert memory_instance.get_all(filters={"user_id": "u1"}, top_k=0) == {"results": []}
+
+        async_memory = AsyncMemory.__new__(AsyncMemory)
+        async_memory.config = memory_instance.config
+        async_memory.vector_store = Mock()
+        async_memory.vector_store.list = Mock(return_value=[[stored]])
+        async_memory.enable_graph = False
+        async_memory.telemetry_id = "test"
+        with patch("mem0.memory.main.capture_event"):
+            async_result = asyncio.run(async_memory.get_all(filters={"user_id": "u1"}, top_k=0))
+        assert async_result == {"results": []}
