@@ -303,9 +303,19 @@ class Mem0MemoryProvider(MemoryProvider):
         return self._consume_prefetch_result(query) or ""  # slow backend: skip injection; mem0_search remains the backstop
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "") -> None:
-        """Send the turn to Mem0 for server-side fact extraction (non-blocking)."""
-        if self._backend is None or self._is_breaker_open():
+        """Send the turn to Mem0 for server-side fact extraction (best-effort; waits up to 5s if previous sync is busy)."""
+        if self._backend is None:
             return
+        if self._is_breaker_open():
+            logger.debug("Mem0 sync skipped: circuit breaker is open.")
+            return
+
+        def _add_with_retry(messages: list):
+            try:
+                return self._add(messages, infer=True)
+            except Exception as first_exc:
+                logger.debug("Mem0 sync transient failure, retrying once: %s", first_exc)
+                return self._add(messages, infer=True)
 
         def _sync():
             if self._backend is not None:
@@ -313,13 +323,14 @@ class Mem0MemoryProvider(MemoryProvider):
                     {"role": "user", "content": _truncate_for_sync(user_content, self._sync_max_chars)},
                     {"role": "assistant", "content": _truncate_for_sync(assistant_content, self._sync_max_chars)},
                 ]
-                self._try(lambda: self._add(messages, infer=True), logger.warning, "Mem0 sync failed: %s")
+                self._try(lambda: _add_with_retry(messages), logger.warning, "Mem0 sync failed: %s")
 
         with self._sync_lock:
             prev = self._sync_thread
         if prev and prev.is_alive():
             prev.join(timeout=5.0)
             if prev.is_alive():
+                logger.warning("Mem0 sync skipped: previous sync still running after 5.0s.")
                 return
         with self._sync_lock:
             self._sync_thread = spawn_context_thread(_sync, name="mem0-sync")

@@ -284,3 +284,49 @@ def test_initialize_tolerates_non_numeric_sync_max_chars(plugin, monkeypatch):
     provider = plugin.Mem0MemoryProvider()
     provider.initialize("test-session")
     assert provider._sync_max_chars == plugin._SYNC_MSG_MAX_CHARS
+
+
+def test_sync_turn_logs_when_circuit_breaker_open(plugin, caplog):
+    provider = plugin.Mem0MemoryProvider()
+    provider._backend = Mock()
+    provider._consecutive_failures = plugin._BREAKER_THRESHOLD
+    provider._breaker_open_until = plugin.time.monotonic() + 60.0
+    with caplog.at_level("DEBUG", logger=plugin.logger.name):
+        provider.sync_turn("hello", "world")
+    provider._backend.add.assert_not_called()
+    assert any("circuit breaker" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_sync_turn_logs_when_previous_sync_still_busy(plugin, monkeypatch, caplog):
+    provider = plugin.Mem0MemoryProvider()
+    provider._backend = Mock()
+    busy = Mock()
+    busy.is_alive.return_value = True
+    provider._sync_thread = busy
+    with caplog.at_level("WARNING", logger=plugin.logger.name):
+        provider.sync_turn("hello", "world")
+    busy.join.assert_called_once_with(timeout=5.0)
+    provider._backend.add.assert_not_called()
+    assert any("still running" in r.getMessage().lower() for r in caplog.records)
+
+
+def test_sync_turn_retries_once_on_transient_failure(plugin):
+    provider = plugin.Mem0MemoryProvider()
+    provider._user_id = "u"
+    provider._agent_id = "a"
+    provider._channel = "cli"
+    provider._sync_max_chars = 100
+    attempts = []
+
+    def add(messages, **kwargs):
+        attempts.append(messages)
+        if len(attempts) == 1:
+            raise RuntimeError("transient error")
+        return {"event_id": "ok"}
+
+    provider._backend = types.SimpleNamespace(add=add)
+    provider.sync_turn("hello", "world")
+    provider._sync_thread.join(timeout=5.0)
+    assert len(attempts) == 2
+    assert provider._consecutive_failures == 0
+
