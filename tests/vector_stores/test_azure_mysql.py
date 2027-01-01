@@ -1,6 +1,11 @@
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pymysql
 import pytest
 from pydantic import ValidationError
 
@@ -71,6 +76,8 @@ def test_azure_mysql_init(mock_connection_pool):
             embedding_model_dims=128,
         )
 
+        assert mock_pooled_db.call_args.kwargs["creator"] is pymysql
+        assert mock_pooled_db.call_args.kwargs["password"] == "testpass"
         assert instance.host == "test-server.mysql.database.azure.com"
         assert instance.port == 3306
         assert instance.user == "testuser"
@@ -367,3 +374,93 @@ class TestAzureMySQLFilterKeySanitization:
         azure_mysql_instance.list(filters=self._FILTERS)
         blob = self._executed_blob(azure_mysql_instance)
         assert "$.user_id" in blob and "OR '1'='1" not in blob
+
+
+@pytest.fixture
+def entra_pool(monkeypatch):
+    """Use real DBUtils pooling with a controlled clock and mocked network calls."""
+    clock = Mock()
+    clock.time.return_value = 0
+    credential = Mock()
+    credential.get_token.return_value = SimpleNamespace(token="first", expires_on=3600)
+    monkeypatch.setattr("mem0.vector_stores.azure_mysql.time", clock, raising=False)
+    monkeypatch.setattr("mem0.vector_stores.azure_mysql.AZURE_IDENTITY_AVAILABLE", True)
+    monkeypatch.setattr("mem0.vector_stores.azure_mysql.DefaultAzureCredential", lambda: credential, raising=False)
+
+    connections = []
+
+    def connect(**kwargs):
+        conn = Mock(spec=pymysql.connections.Connection)
+        conn.ping.return_value = None
+        conn.cursor.return_value.fetchall.return_value = [{"Tables_in_testdb": "test_collection"}]
+        connections.append(conn)
+        return conn
+
+    driver = Mock(side_effect=connect)
+    monkeypatch.setattr(pymysql, "connect", driver)
+    store = AzureMySQL(
+        host="test.mysql.database.azure.com",
+        port=3306,
+        user="entra_user",
+        password=None,
+        database="testdb",
+        collection_name="test_collection",
+        embedding_model_dims=3,
+        use_azure_credential=True,
+    )
+    credential.get_token.assert_called_once_with("https://ossrdbms-aad.database.windows.net/.default")
+    credential.get_token.return_value = SimpleNamespace(token="second", expires_on=7200)
+    yield store, clock, credential, driver, connections
+    store.connection_pool.close()
+
+
+def test_new_connection_refreshes_before_expiry(entra_pool):
+    store, clock, credential, driver, _ = entra_pool
+    # Keep each connection checked out so the next request opens a new one.
+    with store.connection_pool.connection():
+        clock.time.return_value = 3299
+        with store.connection_pool.connection():
+            assert credential.get_token.call_count == 1
+            clock.time.return_value = 3300
+            assert store.list_cols() == ["test_collection"]
+    assert [call.kwargs["password"] for call in driver.call_args_list] == ["first", "first", "second"]
+
+
+def test_dropped_connection_refreshes_after_expiry(entra_pool):
+    store, clock, _, driver, connections = entra_pool
+    clock.time.return_value = 3601
+    connections[0].ping.side_effect = pymysql.OperationalError(2006, "MySQL server has gone away")
+    assert store.list_cols() == ["test_collection"]
+    assert [call.kwargs["password"] for call in driver.call_args_list] == ["first", "second"]
+
+
+def test_short_token_refreshes_at_half_lifetime(entra_pool):
+    store, clock, credential, _, _ = entra_pool
+    clock.time.return_value = 3600
+    credential.get_token.return_value = SimpleNamespace(token="short", expires_on=3660)
+    assert store._get_azure_token() == "short"
+    credential.get_token.return_value = SimpleNamespace(token="next", expires_on=7200)
+    clock.time.return_value = 3629
+    assert store._get_azure_token() == "short"
+    clock.time.return_value = 3630
+    assert store._get_azure_token() == "next"
+
+
+def test_concurrent_refresh_fetches_once(entra_pool):
+    store, clock, credential, _, _ = entra_pool
+    clock.time.return_value = 3601
+    barrier = threading.Barrier(4, timeout=5)
+
+    def fetch(scope):
+        time.sleep(0.05)  # Allow other workers to attempt refresh during the request.
+        return SimpleNamespace(token="second", expires_on=7200)
+
+    def worker():
+        barrier.wait()
+        return store._get_azure_token()
+
+    credential.get_token.side_effect = fetch
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        futures = [executor.submit(worker) for _ in range(4)]
+        assert [future.result() for future in futures] == ["second"] * 4
+    assert credential.get_token.call_count == 2
