@@ -90,6 +90,136 @@ def _vector_store_list_rows(listed):
     return []
 
 
+def _filter_values_equal(a: Any, b: Any) -> bool:
+    """Compare filter values without treating bools as equal to ints (True != 1)."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    return a == b
+
+
+def _filter_list_contains(items: list[Any], candidate: Any) -> bool:
+    return any(_filter_values_equal(item, candidate) for item in items)
+
+
+def _dedupe_filter_list(items: list[Any]) -> list[Any]:
+    result: list[Any] = []
+    for item in items:
+        if not _filter_list_contains(result, item):
+            result.append(item)
+    return result
+
+
+def _parse_iso_datetime(value: str) -> Optional[datetime]:
+    normalized = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+
+
+def _compare_bound_values(existing: Any, incoming: Any) -> Optional[int]:
+    """Compare two range bound values, returning -1/0/1 or None if incomparable."""
+    if isinstance(existing, bool) != isinstance(incoming, bool):
+        return None
+    if existing != existing or incoming != incoming:  # NaN guard
+        return None
+
+    lhs, rhs = existing, incoming
+    if isinstance(existing, str) and isinstance(incoming, str):
+        dt_existing = _parse_iso_datetime(existing)
+        dt_incoming = _parse_iso_datetime(incoming)
+        if dt_existing is not None and dt_incoming is not None:
+            lhs, rhs = dt_existing, dt_incoming
+
+    try:
+        if rhs > lhs:
+            return 1
+        if rhs < lhs:
+            return -1
+        return 0
+    except TypeError:
+        return None
+
+
+def _append_and_condition(target: Dict[str, Any], key: str, op: str, value: Any) -> None:
+    """Preserve an additional same-field operator constraint via $and without duplicating."""
+    and_list = target.setdefault("$and", [])
+    for existing in and_list:
+        if (
+            isinstance(existing, dict)
+            and len(existing) == 1
+            and key in existing
+            and isinstance(existing[key], dict)
+            and len(existing[key]) == 1
+            and op in existing[key]
+            and _filter_values_equal(existing[key][op], value)
+        ):
+            return
+    and_list.append({key: {op: list(value) if isinstance(value, list) else value}})
+
+
+def _merge_filters(target: Dict[str, Any], source: Dict[str, Any]) -> None:
+    """Merge source into target, combining same-field operator dicts without dropping constraints."""
+    for key, value in source.items():
+        if key in target and isinstance(target[key], dict) and isinstance(value, dict):
+            existing_ops = target[key]
+            for op, new_val in value.items():
+                if op in ("gt", "gte") and op in existing_ops:
+                    cmp_result = _compare_bound_values(existing_ops[op], new_val)
+                    if cmp_result is None:
+                        _append_and_condition(target, key, op, new_val)
+                    elif cmp_result > 0:
+                        existing_ops[op] = new_val
+                elif op in ("lt", "lte") and op in existing_ops:
+                    cmp_result = _compare_bound_values(existing_ops[op], new_val)
+                    if cmp_result is None:
+                        _append_and_condition(target, key, op, new_val)
+                    elif cmp_result < 0:
+                        existing_ops[op] = new_val
+                elif op == "in" and "in" in existing_ops:
+                    if isinstance(existing_ops["in"], list) and isinstance(new_val, list):
+                        existing_ops["in"] = _dedupe_filter_list(
+                            [item for item in existing_ops["in"] if _filter_list_contains(new_val, item)]
+                        )
+                    else:
+                        _append_and_condition(target, key, op, new_val)
+                elif op == "nin" and ("nin" in existing_ops or "ne" in existing_ops):
+                    if isinstance(new_val, list) and (
+                        "nin" not in existing_ops or isinstance(existing_ops["nin"], list)
+                    ):
+                        combined: list[Any] = []
+                        if "nin" in existing_ops:
+                            combined.extend(existing_ops["nin"])
+                        if "ne" in existing_ops:
+                            combined.append(existing_ops.pop("ne"))
+                        combined.extend(new_val)
+                        existing_ops["nin"] = _dedupe_filter_list(combined)
+                    else:
+                        _append_and_condition(target, key, op, new_val)
+                elif op == "ne" and "nin" in existing_ops:
+                    if isinstance(existing_ops["nin"], list):
+                        combined = list(existing_ops["nin"])
+                        if "ne" in existing_ops:
+                            combined.append(existing_ops.pop("ne"))
+                        combined.append(new_val)
+                        existing_ops["nin"] = _dedupe_filter_list(combined)
+                    else:
+                        _append_and_condition(target, key, op, new_val)
+                elif op == "ne" and "ne" in existing_ops:
+                    if not _filter_values_equal(existing_ops["ne"], new_val):
+                        prev_val = existing_ops.pop("ne")
+                        existing_ops["nin"] = [prev_val, new_val]
+                elif op in existing_ops:
+                    if not _filter_values_equal(existing_ops[op], new_val):
+                        _append_and_condition(target, key, op, new_val)
+                else:
+                    existing_ops[op] = list(new_val) if isinstance(new_val, list) else new_val
+        elif isinstance(value, dict):
+            target[key] = {op: list(v) if isinstance(v, list) else v for op, v in value.items()}
+        else:
+            target[key] = value
+
+
 # Fields that hold runtime auth/connection objects and must be preserved.
 # These are non-serializable objects (e.g. AWSV4SignerAuth, RequestsHttpConnection)
 # needed by clients like OpenSearch — not sensitive strings to redact.
@@ -1570,14 +1700,6 @@ class Memory(MemoryBase):
                     raise ValueError(f"Unsupported metadata filter operator: {operator}")
             return result
 
-        def merge_filters(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-            """Merge source into target, deep-merging nested operator dicts for the same key."""
-            for key, value in source.items():
-                if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
-                else:
-                    target[key] = value
-
         for key, value in metadata_filters.items():
             if key == "AND":
                 # Logical AND: combine multiple conditions
@@ -1585,7 +1707,7 @@ class Memory(MemoryBase):
                     raise ValueError("AND operator requires a list of conditions")
                 for condition in value:
                     for sub_key, sub_value in condition.items():
-                        merge_filters(processed_filters, process_condition(sub_key, sub_value))
+                        _merge_filters(processed_filters, process_condition(sub_key, sub_value))
             elif key == "OR":
                 # Logical OR: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
@@ -1595,7 +1717,7 @@ class Memory(MemoryBase):
                 for condition in value:
                     or_condition = {}
                     for sub_key, sub_value in condition.items():
-                        merge_filters(or_condition, process_condition(sub_key, sub_value))
+                        _merge_filters(or_condition, process_condition(sub_key, sub_value))
                     processed_filters["$or"].append(or_condition)
             elif key == "NOT":
                 # Logical NOT: Pass through to vector store for implementation-specific handling
@@ -1605,10 +1727,10 @@ class Memory(MemoryBase):
                 for condition in value:
                     not_condition = {}
                     for sub_key, sub_value in condition.items():
-                        merge_filters(not_condition, process_condition(sub_key, sub_value))
+                        _merge_filters(not_condition, process_condition(sub_key, sub_value))
                     processed_filters["$not"].append(not_condition)
             else:
-                merge_filters(processed_filters, process_condition(key, value))
+                _merge_filters(processed_filters, process_condition(key, value))
 
         return processed_filters
 
@@ -3260,14 +3382,6 @@ class AsyncMemory(MemoryBase):
                     raise ValueError(f"Unsupported metadata filter operator: {operator}")
             return result
 
-        def merge_filters(target: Dict[str, Any], source: Dict[str, Any]) -> None:
-            """Merge source into target, deep-merging nested operator dicts for the same key."""
-            for key, value in source.items():
-                if key in target and isinstance(target[key], dict) and isinstance(value, dict):
-                    target[key].update(value)
-                else:
-                    target[key] = value
-
         for key, value in metadata_filters.items():
             if key == "AND":
                 # Logical AND: combine multiple conditions
@@ -3275,7 +3389,7 @@ class AsyncMemory(MemoryBase):
                     raise ValueError("AND operator requires a list of conditions")
                 for condition in value:
                     for sub_key, sub_value in condition.items():
-                        merge_filters(processed_filters, process_condition(sub_key, sub_value))
+                        _merge_filters(processed_filters, process_condition(sub_key, sub_value))
             elif key == "OR":
                 # Logical OR: Pass through to vector store for implementation-specific handling
                 if not isinstance(value, list) or not value:
@@ -3285,7 +3399,7 @@ class AsyncMemory(MemoryBase):
                 for condition in value:
                     or_condition = {}
                     for sub_key, sub_value in condition.items():
-                        merge_filters(or_condition, process_condition(sub_key, sub_value))
+                        _merge_filters(or_condition, process_condition(sub_key, sub_value))
                     processed_filters["$or"].append(or_condition)
             elif key == "NOT":
                 # Logical NOT: Pass through to vector store for implementation-specific handling
@@ -3295,10 +3409,10 @@ class AsyncMemory(MemoryBase):
                 for condition in value:
                     not_condition = {}
                     for sub_key, sub_value in condition.items():
-                        merge_filters(not_condition, process_condition(sub_key, sub_value))
+                        _merge_filters(not_condition, process_condition(sub_key, sub_value))
                     processed_filters["$not"].append(not_condition)
             else:
-                merge_filters(processed_filters, process_condition(key, value))
+                _merge_filters(processed_filters, process_condition(key, value))
 
         return processed_filters
 
