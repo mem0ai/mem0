@@ -78,7 +78,7 @@ pre-commit install        # ruff + isort on commit
 cd <ts-package> && pnpm install
 ```
 
-Requirements: Python 3.9+ (3.10+ for the CLI), Node 18+ (20 or 22 preferred), pnpm 10+, hatch, Docker for `server/`.
+Requirements: Python 3.10+, Node 18+ (20 or 22 preferred), pnpm 10+, hatch, Docker for `server/`.
 
 ## Conventions everywhere
 
