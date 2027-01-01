@@ -379,7 +379,11 @@ export class ChromaDB implements VectorStore {
         for (const condition of value as any[]) {
           const negatedFields: Array<Record<string, any>> = [];
           for (const [subKey, subValue] of Object.entries(condition)) {
-            if (subValue !== null && typeof subValue === "object") {
+            if (Array.isArray(subValue)) {
+              negatedFields.push(
+                ...ChromaDB.convertCondition(subKey, { nin: subValue }),
+              );
+            } else if (subValue !== null && typeof subValue === "object") {
               for (const [op, val] of Object.entries(subValue as any)) {
                 // Unknown operators mirror the positive-path equality
                 // fallback as inequality (previously they were silently
