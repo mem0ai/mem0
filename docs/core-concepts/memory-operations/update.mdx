@@ -17,7 +17,6 @@ Mem0’s update operation lets you fix or enrich an existing memory without dele
 - **metadata**: Optional key-value pairs you update alongside the text.
 - **timestamp**: Unix epoch (int/float) or ISO 8601 string to override the memory's timestamp.
 - **batch_update**: Platform API that edits multiple memories in a single request.
-- **immutable**: Flagged memories that must be deleted and re-added instead of updated.
 
 ## How the update flow works
 
@@ -105,6 +104,12 @@ client.batchUpdate(updateMemories)
 
 ## Update with Mem0 OSS
 
+<Note>
+  In the Python OSS SDK, setting `metadata={"immutable": True}` stores a custom field. It does not prevent `Memory.update()` or `AsyncMemory.update()` from changing the text. If your application treats flagged memories as read-only, enforce that rule before calling `update()`.
+
+  The memory's identity is fixed separately. Passing `user_id`, `agent_id`, `run_id`, or `actor_id` in update metadata leaves those fields unchanged. Other metadata, such as `category`, can still change.
+</Note>
+
 <CodeGroup>
 ```python Python
 from mem0 import Memory
@@ -158,7 +163,6 @@ await memory.update("mem_123", { metadata: { category: "preferences" } });
 
 - Update both `text` **and** `metadata` together to keep filters accurate.
 - Batch updates are ideal after large imports or when syncing CRM corrections.
-- Immutable memories must be deleted and re-added instead of updated.
 - Pair updates with feedback signals (thumbs up/down) to self-heal memories automatically.
 
 <Callout type="tip" icon="plug">
@@ -172,7 +176,7 @@ await memory.update("mem_123", { metadata: { category: "preferences" } });
 | Update call | `client.update(memory_id, {...})` | `memory.update(memory_id, text=...)` |
 | Batch updates | `client.batch_update` (up to 1000 memories) | Script your own loop or bulk job |
 | Dashboard visibility | Inspect updates in the UI | Inspect via logs or custom tooling |
-| Immutable handling | Returns descriptive error | Raises exception: delete and re-add |
+| Immutable handling | Returns descriptive error | In Python, an `immutable` metadata field does not block updates. |
 
 ## Put it into practice
 
