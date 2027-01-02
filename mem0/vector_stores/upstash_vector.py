@@ -1,5 +1,6 @@
 import logging
 import re
+from numbers import Real
 from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel
@@ -150,10 +151,10 @@ class UpstashVector(VectorStoreBase):
                 namespace=self.collection_name,
             )
         else:
-            query_vectors = [vectors] if vectors and not isinstance(vectors[0], (list, tuple)) else vectors
+            query_vectors = [vectors] if len(vectors) and isinstance(vectors[0], Real) else vectors
             queries = [
                 {
-                    "vector": v,
+                    "vector": v.tolist() if hasattr(v, "tolist") else v,
                     "top_k": top_k,
                     "filter": filters_str or "",
                     "include_metadata": True,

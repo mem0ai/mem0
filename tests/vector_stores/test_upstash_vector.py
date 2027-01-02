@@ -99,6 +99,18 @@ def test_search_sends_one_query_per_embedding(upstash_instance, vectors, expecte
     assert [query["vector"] for query in queries] == expected
 
 
+def test_search_converts_numpy_embeddings_to_lists(upstash_instance):
+    np = pytest.importorskip("numpy")
+    batch = np.array([[0.1, 0.2], [0.3, 0.4]])
+    for vectors, expected in [(batch[0], batch[:1]), (batch, batch), (list(batch), batch)]:
+        upstash_instance.client.query_many.return_value = [[] for _ in expected]
+
+        upstash_instance.search(query="hello world", vectors=vectors, top_k=2)
+
+        queries = upstash_instance.client.query_many.call_args.kwargs["queries"]
+        assert [query["vector"] for query in queries] == expected.tolist()
+
+
 def test_delete_vector(upstash_instance):
     vector_id = "id1"
 
