@@ -10,9 +10,8 @@ class EmbedderConfig(BaseModel):
     )
     config: Optional[dict] = Field(description="Configuration for the specific embedding model", default={})
 
-    @field_validator("config")
-    def validate_config(cls, v, values):
-        provider = values.data.get("provider")
+    @field_validator("provider")
+    def validate_provider(cls, provider):
         if provider in [
             "openai",
             "ollama",
@@ -26,6 +25,6 @@ class EmbedderConfig(BaseModel):
             "aws_bedrock",
             "fastembed",
         ]:
-            return v
+            return provider
         else:
             raise ValueError(f"Unsupported embedding provider: {provider}")
