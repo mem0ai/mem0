@@ -7,7 +7,10 @@ extracted and saved again.
 
 Follow-up cases from the PR review: a fact restated in a later ``add()``
 (hash dedup path) and a row shared by two memories must not let a deleted
-fact come back either.
+fact come back either. A boundary test also pins the documented remaining
+limitation: a message the LLM extracts *nothing* from records no ownership,
+so its row survives ``delete()`` and still reaches the model in the next
+request (observed with a real local model on the PR thread).
 
 All tests stub the LLM and the embedder and use a local path-mode Qdrant
 store, so they run offline with no API keys.
@@ -244,3 +247,53 @@ async def test_async_delete_removes_source_message(tmp_path):
 
     await memory.add([{"role": "user", "content": "Please forget my home address"}], user_id="alice")
     assert "48 Larkspur Lane" not in memory.prompts[-1]
+
+
+def test_no_extraction_message_stays_in_context_after_delete(tmp_path):
+    """Pins the documented remaining limitation from the PR description.
+
+    A message the LLM extracts *nothing* from records no ownership, so
+    ``delete()`` cannot remove its row. A deterministic stand-in that always
+    re-extracts the fact never hits this path (the repeat hash-matches and is
+    linked), but a real model may return no memories on a word-for-word
+    repeat — then the row survives ``delete()`` and still reaches the model
+    in the next request, even though no memory resurrects. If this behavior
+    is ever fixed, this test should be updated to assert the row is gone.
+    """
+    memory = _make_memory(Memory, tmp_path)
+    # Same fact extracted first; on the word-for-word repeat the model
+    # extracts nothing at all.
+    _stub_llm(memory, [[ADDRESS_MEMORY], [], ["Likes tea"]])
+
+    memory.add([{"role": "user", "content": ADDRESS}], user_id="frank")
+    memory.add([{"role": "user", "content": ADDRESS}], user_id="frank")
+    ids_by_text = {r["memory"]: r["id"] for r in memory.get_all(filters={"user_id": "frank"})["results"]}
+    memory.delete(ids_by_text[ADDRESS_MEMORY])
+
+    # No memory resurrects — the deleted fact stays out of active memory.
+    assert memory.get_all(filters={"user_id": "frank"})["results"] == []
+
+    # But the never-owned repeat row remains in history...
+    assert [c for c in _message_contents(memory) if "Larkspur" in c] == [ADDRESS]
+
+    # ...and is still sent to the model in the next extraction request.
+    memory.add([{"role": "user", "content": "I like tea"}], user_id="frank")
+    assert "48 Larkspur Lane" in memory.prompts[-1]
+
+
+@pytest.mark.asyncio
+async def test_async_no_extraction_message_stays_in_context_after_delete(tmp_path):
+    """AsyncMemory must show the same documented limitation as Memory."""
+    memory = _make_memory(AsyncMemory, tmp_path)
+    _stub_llm(memory, [[ADDRESS_MEMORY], [], ["Likes tea"]])
+
+    await memory.add([{"role": "user", "content": ADDRESS}], user_id="gina")
+    await memory.add([{"role": "user", "content": ADDRESS}], user_id="gina")
+    results = (await memory.get_all(filters={"user_id": "gina"}))["results"]
+    await memory.delete(results[0]["id"])
+
+    assert (await memory.get_all(filters={"user_id": "gina"}))["results"] == []
+    assert [c for c in _message_contents(memory) if "Larkspur" in c] == [ADDRESS]
+
+    await memory.add([{"role": "user", "content": "I like tea"}], user_id="gina")
+    assert "48 Larkspur Lane" in memory.prompts[-1]
