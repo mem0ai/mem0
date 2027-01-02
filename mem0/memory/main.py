@@ -920,6 +920,7 @@ class Memory(MemoryBase):
         # Phase 0: Context gathering
         session_scope = _build_session_scope(filters)
         last_messages = self.db.get_last_messages(session_scope, limit=10)
+        recently_extracted = self.db.get_recent_extracted(session_scope, limit=20)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -951,6 +952,7 @@ class Memory(MemoryBase):
             existing_memories=existing_memories,
             new_messages=parsed_messages,
             last_k_messages=last_messages,
+            recently_extracted_memories=recently_extracted,
             custom_instructions=custom_instr,
         )
 
@@ -1080,6 +1082,7 @@ class Memory(MemoryBase):
             {
                 "memory_id": r[0],
                 "old_memory": None,
+                "session_scope": session_scope,
                 "new_memory": r[1],
                 "event": "ADD",
                 "created_at": r[3].get("created_at"),
@@ -1312,6 +1315,9 @@ class Memory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
@@ -1468,6 +1474,9 @@ class Memory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
             raise ValueError(
                 "filters must contain at least one of: user_id, agent_id, run_id. "
@@ -2604,6 +2613,7 @@ class AsyncMemory(MemoryBase):
         # Phase 0: Context gathering
         session_scope = _build_session_scope(effective_filters)
         last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10)
+        recently_extracted = await asyncio.to_thread(self.db.get_recent_extracted, session_scope, 20)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -2636,6 +2646,7 @@ class AsyncMemory(MemoryBase):
             existing_memories=existing_memories,
             new_messages=parsed_messages,
             last_k_messages=last_messages,
+            recently_extracted_memories=recently_extracted,
             custom_instructions=custom_instr,
         )
 
@@ -2763,6 +2774,7 @@ class AsyncMemory(MemoryBase):
             {
                 "memory_id": r[0],
                 "old_memory": None,
+                "session_scope": session_scope,
                 "new_memory": r[1],
                 "event": "ADD",
                 "created_at": r[3].get("created_at"),
@@ -2995,6 +3007,9 @@ class AsyncMemory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
@@ -3153,6 +3168,9 @@ class AsyncMemory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
