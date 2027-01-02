@@ -177,7 +177,27 @@ export class ElasticsearchDB implements VectorStore {
       );
     }
 
-    await this.client.bulk({ operations });
+    const response: any = await this.client.bulk({ operations });
+    const items: any[] = response?.items ?? [];
+    const failures: string[] = [];
+    for (const item of items) {
+      for (const result of Object.values(item ?? {})) {
+        const info: any = result;
+        if (info?.error) {
+          const detail = [info.error.type, info.error.reason]
+            .filter(Boolean)
+            .join(": ");
+          failures.push(
+            `${info._id ?? "?"} (status ${info.status ?? "?"}): ${detail || "unknown error"}`,
+          );
+        }
+      }
+    }
+    if (response?.errors || failures.length > 0) {
+      throw new Error(
+        `Elasticsearch bulk insert failed for ${failures.length || "at least one"} item(s): ${failures.join("; ")}`,
+      );
+    }
   }
 
   async search(

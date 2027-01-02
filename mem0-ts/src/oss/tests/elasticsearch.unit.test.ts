@@ -243,6 +243,69 @@ describe("ElasticsearchDB", () => {
         ],
       });
     });
+
+    it("throws when the bulk response reports item errors", async () => {
+      mockBulk.mockResolvedValue({
+        took: 1,
+        errors: true,
+        items: [
+          {
+            index: {
+              _index: "mem0",
+              _id: "a",
+              status: 429,
+              error: {
+                type: "es_rejected_execution_exception",
+                reason: "queue full",
+              },
+            },
+          },
+        ],
+      });
+      const store = new ElasticsearchDB({
+        collectionName: "mem0",
+        embeddingModelDims: 2,
+        host: "localhost",
+      });
+
+      await expect(store.insert([[1, 2]], ["a"], [{ data: "likes tea" }])).rejects.toThrow(
+        /es_rejected_execution_exception: queue full/,
+      );
+    });
+
+    it("throws when only one of several bulk items is rejected", async () => {
+      mockBulk.mockResolvedValue({
+        took: 2,
+        errors: true,
+        items: [
+          { index: { _index: "mem0", _id: "ok", status: 201 } },
+          {
+            index: {
+              _index: "mem0",
+              _id: "bad",
+              status: 400,
+              error: { type: "mapper_parsing_exception", reason: "bad vector" },
+            },
+          },
+        ],
+      });
+      const store = new ElasticsearchDB({
+        collectionName: "mem0",
+        embeddingModelDims: 2,
+        host: "localhost",
+      });
+
+      await expect(
+        store.insert(
+          [
+            [1, 2],
+            [3, 4],
+          ],
+          ["ok", "bad"],
+          [{}, {}],
+        ),
+      ).rejects.toThrow(/bad.*status 400.*mapper_parsing_exception: bad vector/);
+    });
   });
 
   describe("search", () => {
