@@ -4,6 +4,17 @@ import { VectorStore } from "./base";
 import { SearchFilters, VectorStoreConfig, VectorStoreResult } from "../types";
 import { loadPeer } from "../utils/load_peer";
 
+// Memory writes snake_case entity keys; the camelCase keys are kept for
+// backward compatibility with existing indexes and migrations.
+const METADATA_INDEX_PROPERTIES = [
+  "userId",
+  "agentId",
+  "runId",
+  "user_id",
+  "agent_id",
+  "run_id",
+];
+const MAX_LIST_TOP_K = 50;
 interface VectorizeConfig extends VectorStoreConfig {
   apiKey?: string;
   indexName: string;
@@ -223,13 +234,19 @@ export class VectorizeDB implements VectorStore {
   ): Promise<[VectorStoreResult[], number]> {
     await this.initialize();
     try {
+      // Vectorize caps topK at 50 when returnMetadata is "all" (error 40025).
+      const cappedTopK = Math.min(topK, MAX_LIST_TOP_K);
+      // A zero vector gives every cosine match a -1 score and arbitrary order;
+      // a unit vector yields deterministic cosine scores.
+      const listingVector = Array(this.dimensions).fill(0);
+      listingVector[0] = 1;
       const result = await this.client?.vectorize.indexes.query(
         this.indexName,
         {
           account_id: this.accountId,
-          vector: Array(this.dimensions).fill(0), // Dummy vector for listing
+          vector: listingVector,
           filter: filters,
-          topK: topK,
+          topK: cappedTopK,
           returnMetadata: "all",
         },
       );
@@ -400,9 +417,9 @@ export class VectorizeDB implements VectorStore {
             },
           });
 
-          const properties = ["userId", "agentId", "runId"];
+          // see METADATA_INDEX_PROPERTIES
 
-          for (const propertyName of properties) {
+          for (const propertyName of METADATA_INDEX_PROPERTIES) {
             await this.client?.vectorize.indexes.metadataIndex.create(
               this.indexName,
               {
@@ -429,8 +446,8 @@ export class VectorizeDB implements VectorStore {
       for (const metadataIndex of metadataIndexes?.metadataIndexes || []) {
         existingMetadataIndexes.add(metadataIndex.propertyName!);
       }
-      const properties = ["userId", "agentId", "runId"];
-      for (const propertyName of properties) {
+      // see METADATA_INDEX_PROPERTIES
+      for (const propertyName of METADATA_INDEX_PROPERTIES) {
         if (!existingMetadataIndexes.has(propertyName)) {
           await this.client?.vectorize.indexes.metadataIndex.create(
             this.indexName,

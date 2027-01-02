@@ -4729,6 +4729,48 @@ describe("Vectorize – backward compat with mocked client", () => {
     await Promise.all([p1, p2]);
     // No crash = idempotent
   });
+
+  it("creates snake_case metadata indexes alongside the legacy camelCase ones", async () => {
+    const store = new VectorizeDB({
+      apiKey: "fake-token",
+      indexName: "test-index",
+      accountId: "test-account",
+      dimension: 4,
+    });
+    await store.initialize();
+
+    const cf = require("cloudflare").default.mock.results[0].value;
+    const created = cf.vectorize.indexes.metadataIndex.create.mock.calls.map(
+      (call: any[]) => call[1].propertyName,
+    );
+    expect(new Set(created)).toEqual(
+      new Set([
+        "userId",
+        "agentId",
+        "runId",
+        "user_id",
+        "agent_id",
+        "run_id",
+      ]),
+    );
+  });
+
+  it("caps list() topK at 50 and queries with a unit vector", async () => {
+    const store = new VectorizeDB({
+      apiKey: "fake-token",
+      indexName: "test-index",
+      accountId: "test-account",
+      dimension: 4,
+    });
+    await store.list({ user_id: "alice" }, 10000);
+
+    const cf = require("cloudflare").default.mock.results[0].value;
+    const call = cf.vectorize.indexes.query.mock.calls[0][1];
+    expect(call.topK).toBe(50);
+    expect(call.vector).toEqual([1, 0, 0, 0]);
+    expect(call.filter).toEqual({ user_id: "alice" });
+    expect(call.returnMetadata).toBe("all");
+  });
 });
 
 // ───────────────────────────────────────────────────────────────────────────
