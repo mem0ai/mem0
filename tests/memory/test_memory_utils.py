@@ -183,6 +183,31 @@ class TestRemoveSpacesFromEntities:
         assert t == sanitize_relationship_for_cypher("a/b")
         assert f == "a/b"
 
+    @pytest.mark.parametrize("sanitize", [True, False])
+    def test_skips_entries_with_null_or_non_string_required_fields(self, sanitize):
+        mixed = [
+            {"source": "Alice Smith", "relationship": "knows", "destination": None},
+            {"source": None, "relationship": "likes", "destination": "Pizza"},
+            {"source": "Alice", "relationship": 123, "destination": "Bob"},
+            {"source": "Alice Smith", "relationship": "Works At", "destination": "Acme Corp"},
+        ]
+        out = remove_spaces_from_entities(mixed, sanitize_relationship=sanitize)
+        assert out == [
+            {"source": "alice_smith", "relationship": "works_at", "destination": "acme_corp"}
+        ]
+
+    def test_does_not_mutate_input_dicts(self):
+        original = {"source": "Alice Smith", "relationship": "Works At", "destination": "Acme Corp"}
+        out = remove_spaces_from_entities([original])
+        assert out == [
+            {"source": "alice_smith", "relationship": "works_at", "destination": "acme_corp"}
+        ]
+        assert original == {
+            "source": "Alice Smith",
+            "relationship": "Works At",
+            "destination": "Acme Corp",
+        }
+
 
 class TestProcessTelemetryFilters:
     def test_none_filters_returns_empty_list_and_dict(self):
