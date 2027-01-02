@@ -646,13 +646,13 @@ class MemoryClient:
         """
         _reject_blank_entity_ids({"user_id": user_id, "agent_id": agent_id, "app_id": app_id, "run_id": run_id})
 
-        if user_id:
+        if user_id is not None:
             to_delete = [{"type": "user", "name": user_id}]
-        elif agent_id:
+        elif agent_id is not None:
             to_delete = [{"type": "agent", "name": agent_id}]
-        elif app_id:
+        elif app_id is not None:
             to_delete = [{"type": "app", "name": app_id}]
-        elif run_id:
+        elif run_id is not None:
             to_delete = [{"type": "run", "name": run_id}]
         else:
             entities = self.users()
@@ -1732,13 +1732,13 @@ class AsyncMemoryClient:
         """
         _reject_blank_entity_ids({"user_id": user_id, "agent_id": agent_id, "app_id": app_id, "run_id": run_id})
 
-        if user_id:
+        if user_id is not None:
             to_delete = [{"type": "user", "name": user_id}]
-        elif agent_id:
+        elif agent_id is not None:
             to_delete = [{"type": "agent", "name": agent_id}]
-        elif app_id:
+        elif app_id is not None:
             to_delete = [{"type": "app", "name": app_id}]
-        elif run_id:
+        elif run_id is not None:
             to_delete = [{"type": "run", "name": run_id}]
         else:
             entities = await self.users()

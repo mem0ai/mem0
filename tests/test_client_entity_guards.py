@@ -156,6 +156,32 @@ class TestDeleteUsersValidInputs:
         assert deleted_paths == ["/v2/entities/user/u1/", "/v2/entities/agent/a1/"]
 
 
+class TestDeleteUsersFalsyIdsTargetNamedEntity:
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    @pytest.mark.parametrize("value", [0, False])
+    def test_sync_targets_supplied_entity(self, sync_client, field, value):
+        with patch.object(sync_client, "users") as users:
+            sync_client.delete_users(**{field: value})
+
+        users.assert_not_called()
+        entity_type = field.removesuffix("_id")
+        sync_client.client.delete.assert_called_once_with(
+            f"/v2/entities/{entity_type}/{value}/", params={}
+        )
+
+    @pytest.mark.parametrize("field", ENTITY_FIELDS)
+    @pytest.mark.parametrize("value", [0, False])
+    def test_async_targets_supplied_entity(self, async_client, field, value):
+        with patch.object(async_client, "users", new=AsyncMock()) as users:
+            asyncio.run(async_client.delete_users(**{field: value}))
+
+        users.assert_not_called()
+        entity_type = field.removesuffix("_id")
+        async_client.async_client.delete.assert_called_once_with(
+            f"/v2/entities/{entity_type}/{value}/", params={}
+        )
+
+
 class TestAddEntityIds:
     def test_sync_rejects_filters_without_http_call(self, sync_client):
         with pytest.raises(ValueError, match="user_id"):
