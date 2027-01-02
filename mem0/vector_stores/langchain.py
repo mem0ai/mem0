@@ -36,6 +36,15 @@ class Langchain(VectorStoreBase):
         self.client = client
         self.collection_name = collection_name
 
+    def _normalize_where(self, filters: Optional[Dict]) -> Optional[Dict]:
+        """Wrap sibling filter keys under $and for Chroma's single-root where clause."""
+        module = (type(self.client).__module__ or "").lower()
+        if "chroma" not in module or not filters or len(filters) <= 1:
+            return filters
+        if any(key.startswith("$") for key in filters):
+            return filters
+        return {"$and": [{key: value} for key, value in filters.items()]}
+
     def _parse_output(self, data: Dict) -> List[OutputData]:
         """
         Parse the output data.
@@ -107,7 +116,7 @@ class Langchain(VectorStoreBase):
         """
         kwargs = {"embedding": vectors, "k": top_k}
         if filters:
-            kwargs["filter"] = filters
+            kwargs["filter"] = self._normalize_where(filters)
 
         # Try methods that return (Document, float) pairs — not in the base contract
         # but available on several concrete implementations.
@@ -198,7 +207,7 @@ class Langchain(VectorStoreBase):
                 where_clause = None
                 if filters:
                     # Handle all filters, not just user_id
-                    where_clause = filters
+                    where_clause = self._normalize_where(filters)
 
                 result = self.client._collection.get(where=where_clause, limit=top_k)
 
