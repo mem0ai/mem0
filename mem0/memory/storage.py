@@ -48,6 +48,7 @@ class SQLiteManager:
                     "is_deleted",
                     "actor_id",
                     "role",
+                    "session_scope",
                 }
 
                 if old_cols == expected_cols:
@@ -75,7 +76,8 @@ class SQLiteManager:
                         updated_at   DATETIME,
                         is_deleted   INTEGER,
                         actor_id     TEXT,
-                        role         TEXT
+                        role         TEXT,
+                        session_scope TEXT
                     )
                 """
                 )
@@ -115,7 +117,8 @@ class SQLiteManager:
                         updated_at   DATETIME,
                         is_deleted   INTEGER,
                         actor_id     TEXT,
-                        role         TEXT
+                        role         TEXT,
+                        session_scope TEXT
                     )
                 """
                 )
@@ -159,6 +162,7 @@ class SQLiteManager:
         is_deleted: int = 0,
         actor_id: Optional[str] = None,
         role: Optional[str] = None,
+        session_scope: Optional[str] = None,
     ) -> None:
         with self._lock:
             try:
@@ -167,9 +171,10 @@ class SQLiteManager:
                     """
                     INSERT INTO history (
                         id, memory_id, old_memory, new_memory, event,
-                        created_at, updated_at, is_deleted, actor_id, role
+                        created_at, updated_at, is_deleted, actor_id, role,
+                        session_scope
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     (
                         str(uuid.uuid4()),
@@ -182,6 +187,7 @@ class SQLiteManager:
                         is_deleted,
                         actor_id,
                         role,
+                        session_scope,
                     ),
                 )
                 self.connection.execute("COMMIT")
@@ -198,9 +204,10 @@ class SQLiteManager:
                     """
                     INSERT INTO history (
                         id, memory_id, old_memory, new_memory, event,
-                        created_at, updated_at, is_deleted, actor_id, role
+                        created_at, updated_at, is_deleted, actor_id, role,
+                        session_scope
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     [
                         (
@@ -214,6 +221,7 @@ class SQLiteManager:
                             record.get("is_deleted", 0),
                             record.get("actor_id"),
                             record.get("role"),
+                            record.get("session_scope"),
                         )
                         for record in records
                     ],
@@ -322,6 +330,32 @@ class SQLiteManager:
             }
             for r in rows
         ]
+
+    def get_recent_extracted(self, session_scope: str, limit: int = 20) -> List[str]:
+        """Texts of the most recent extracted memories for this session scope.
+
+        Backs the "Recently Extracted Memories" section of the extraction
+        prompt so the LLM knows which facts are already stored.
+        """
+        with self._lock:
+            cur = self.connection.execute(
+                """
+                SELECT new_memory FROM (
+                    SELECT new_memory, created_at, rowid AS rid
+                    FROM history
+                    WHERE session_scope = ?
+                      AND event = 'ADD'
+                      AND is_deleted = 0
+                      AND new_memory IS NOT NULL
+                    ORDER BY created_at DESC, rid DESC
+                    LIMIT ?
+                ) ORDER BY created_at ASC, rid ASC
+            """,
+                (session_scope, limit),
+            )
+            rows = cur.fetchall()
+
+        return [r[0] for r in rows]
 
     def reset(self) -> None:
         """Drop both tables. Caller is expected to replace this instance."""
