@@ -1513,7 +1513,7 @@ async def test_async_procedural_memory_langchain_strips_code_blocks(mock_llm_fac
     """Regression #5710: async LangChain path must call remove_code_blocks()."""
     mock_vs.return_value = MagicMock()
     mock_emb.return_value = MagicMock()
-    mock_emb.return_value.embed.return_value = [0.1] * 1536
+    mock_emb.create.return_value.embed.return_value = [0.1] * 1536
     mock_llm_factory.return_value = MagicMock()
 
     from mem0.memory.main import AsyncMemory
@@ -1586,7 +1586,7 @@ async def test_async_procedural_memory_langchain_list_content(mock_llm_factory, 
     """Regression #6150: a LangChain block list must be extracted, not dropped."""
     mock_vs.return_value = MagicMock()
     mock_emb.return_value = MagicMock()
-    mock_emb.return_value.embed.return_value = [0.1] * 1536
+    mock_emb.create.return_value.embed.return_value = [0.1] * 1536
     mock_llm_factory.return_value = MagicMock()
 
     from mem0.memory.main import AsyncMemory
