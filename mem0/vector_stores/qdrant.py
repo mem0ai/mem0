@@ -100,6 +100,9 @@ class Qdrant(VectorStoreBase):
         # Local mode is not thread-safe, so update and delete share a lock per client and cannot interleave,
         # including across stores that share one client.
         self._local = isinstance(getattr(self.client, "_client", None), QdrantLocal)
+        # Keep is_local in sync for caller-supplied local clients (path= / :memory:) so
+        # payload indexes and the local reset sweep behave identically to path= stores.
+        self.is_local = self._local
         if self._local:
             with _LOCAL_LOCKS_GUARD:
                 self._write_lock = _LOCAL_LOCKS.setdefault(self.client, threading.RLock())
