@@ -1173,3 +1173,16 @@ class TestIdentifierValidation:
         )
         assert db.fully_qualified_table_name == "my_catalog.my_schema.my_table_01"
         assert db.fully_qualified_index_name == "my_catalog.my_schema.mem0"
+
+    def test_format_sql_value_list_with_booleans(self, mock_workspace_client):
+        db = Databricks(
+            workspace_url="https://test",
+            access_token="tok",
+            endpoint_name="ep",
+            catalog="my_catalog",
+            schema="my_schema",
+            table_name="my_table_01",
+            collection_name="mem0",
+            warehouse_name="test-warehouse",
+        )
+        assert db._format_sql_value([True, False, 1, None, "ok"]) == "array(TRUE, FALSE, 1, NULL, 'ok')"

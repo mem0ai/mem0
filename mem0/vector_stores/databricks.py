@@ -378,6 +378,8 @@ class Databricks(VectorStoreBase):
             for x in v:
                 if x is None:
                     elems.append("NULL")
+                elif isinstance(x, bool):
+                    elems.append("TRUE" if x else "FALSE")
                 elif isinstance(x, (int, float)):
                     elems.append(str(x))
                 else:
