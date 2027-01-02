@@ -40,7 +40,11 @@ def _handle_http_error(e):
             error_data = json.loads(response_text)
             if isinstance(error_data, dict):
                 error_details = error_data
-                response_text = error_data.get("detail", response_text)
+                detail = error_data.get("detail")
+                if isinstance(detail, str):
+                    response_text = detail
+                elif detail is not None:
+                    response_text = json.dumps(detail)
     except (json.JSONDecodeError, AttributeError):
         pass
 
