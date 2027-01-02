@@ -143,7 +143,7 @@ class PersonalTravelAssistant:
             prompt = f"User input: {question}\n Previous memories: {previous_memories}"
         self.messages.append({"role": "user", "content": prompt})
 
-        # Generate response using gpt-4.1-nano
+        # Generate response using gpt-6-luna
         response = self.client.chat.completions.create(
             model="gpt-6-luna",
             messages=self.messages
