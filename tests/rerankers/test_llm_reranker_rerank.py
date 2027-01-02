@@ -55,8 +55,10 @@ class TestExtractScore:
         ],
     )
     def test_scientific_and_leading_dot_scores(self, reranker, text, expected):
-        # The exponent belongs to the number: parsing "5e-2" as the integer 5
-        # clamps it to 1.0 and can invert the ranking (see #7880).
+        assert reranker._extract_score(text) == expected
+
+    @pytest.mark.parametrize("text,expected", [("Document 2. Relevance: 0.1", 0.1), ("1. 0.25", 0.25)])
+    def test_period_after_integer_is_not_a_decimal_point(self, reranker, text, expected):
         assert reranker._extract_score(text) == expected
 
 
