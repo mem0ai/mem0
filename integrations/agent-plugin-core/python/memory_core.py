@@ -1221,6 +1221,35 @@ class EvidenceStore:
                     f"DELETE FROM {table} WHERE {column} = ?", (repo_id,)
                 )
                 removed["subagent_runs" if table == "sidekick_runs" else table] = max(int(cursor.rowcount), 0)
+
+        # Handoff JSON files hold plaintext hook_input (last_assistant_message,
+        # cwd, session_id) and must be cleared along with the SQLite rows.
+        pending_dir = data_dir() / "pending"
+        if pending_dir.is_dir():
+            for pattern in ("*.json", "*.running"):
+                for handoff in pending_dir.glob(pattern):
+                    try:
+                        payload = json.loads(handoff.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    hook_input = payload.get("hook_input") or {}
+                    session_id = str(hook_input.get("session_id") or "unknown-session")
+                    scope = self.conn.execute(
+                        "SELECT repo_id FROM session_scopes WHERE session_id = ?",
+                        (session_id,),
+                    ).fetchone()
+                    identity = (
+                        scope["repo_id"]
+                        if scope
+                        else resolve_repo(hook_input.get("cwd")).identity
+                    )
+                    if identity != repo_id:
+                        continue
+                    try:
+                        handoff.unlink()
+                        removed["pending"] = removed.get("pending", 0) + 1
+                    except OSError:
+                        continue
         return removed
 
     def status(self, repo_id: str) -> dict[str, Any]:

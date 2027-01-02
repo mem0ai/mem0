@@ -69,9 +69,15 @@ def main() -> int:
                     store.has_inflight_flush(repo.identity, session_id)
                     and time.monotonic() < deadline
                 ):
+                    if store.is_paused():
+                        return 0
                     touch_handoff_heartbeat()
                     time.sleep(0.25)
             # Hooks capture the conversation before handoff; the worker only flushes it.
+            # Re-check paused here: this detached worker may have been launched
+            # before the user paused the plugin, and the handoff must stay queued.
+            if store.is_paused():
+                return 0
             result = checkpoint_session(store, hook_input, reason)
             print(json.dumps(result, sort_keys=True), flush=True)
             completed = result.get("status") in {
