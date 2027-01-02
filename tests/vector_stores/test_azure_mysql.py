@@ -1,4 +1,5 @@
 import json
+import math
 from unittest.mock import Mock, patch
 
 import pytest
@@ -367,3 +368,59 @@ class TestAzureMySQLFilterKeySanitization:
         azure_mysql_instance.list(filters=self._FILTERS)
         blob = self._executed_blob(azure_mysql_instance)
         assert "$.user_id" in blob and "OR '1'='1" not in blob
+
+
+class TestAzureMySQLZeroNormCosineSimilarity:
+    """Zero-norm (or underflowing) vectors must score 0.0 instead of producing NaN and corrupting sort order."""
+
+    def test_zero_norm_stored_vector_scores_zero_and_preserves_ranking(self, azure_mysql_instance):
+        cursor = azure_mysql_instance.connection_pool.connection().cursor()
+        cursor.fetchall = Mock(return_value=[
+            {"id": "low", "vector": json.dumps([0.0, 1.0]), "payload": json.dumps({"text": "orthogonal"})},
+            {"id": "zero", "vector": json.dumps([0.0, 0.0]), "payload": json.dumps({"text": "zero"})},
+            {"id": "high", "vector": json.dumps([1.0, 0.0]), "payload": json.dumps({"text": "exact"})},
+        ])
+
+        results = azure_mysql_instance.search(query="q", vectors=[1.0, 0.0], top_k=3)
+
+        assert [r.id for r in results] == ["high", "low", "zero"]
+        assert all(math.isfinite(r.score) for r in results)
+        assert results[0].score == pytest.approx(1.0)
+        assert results[1].score == pytest.approx(0.0)
+        assert results[2].score == 0.0
+
+    def test_zero_norm_query_vector_returns_zero_scores(self, azure_mysql_instance):
+        cursor = azure_mysql_instance.connection_pool.connection().cursor()
+        cursor.fetchall = Mock(return_value=[
+            {"id": "doc1", "vector": json.dumps([1.0, 0.0]), "payload": json.dumps({"text": "a"})},
+            {"id": "doc2", "vector": json.dumps([0.0, 1.0]), "payload": json.dumps({"text": "b"})},
+        ])
+
+        results = azure_mysql_instance.search(query="q", vectors=[0.0, 0.0], top_k=2)
+
+        assert [r.id for r in results] == ["doc1", "doc2"]
+        assert [r.score for r in results] == [0.0, 0.0]
+
+    def test_tiny_vectors_do_not_underflow_to_nan(self, azure_mysql_instance):
+        cursor = azure_mysql_instance.connection_pool.connection().cursor()
+        cursor.fetchall = Mock(return_value=[
+            {"id": "tiny", "vector": json.dumps([1e-200, 0.0]), "payload": json.dumps({"text": "tiny"})},
+        ])
+
+        results = azure_mysql_instance.search(query="q", vectors=[1e-200, 0.0], top_k=1)
+
+        assert len(results) == 1
+        assert math.isfinite(results[0].score)
+        assert results[0].score == pytest.approx(1.0)
+
+    @pytest.mark.parametrize("query_vec", [[float("nan"), 1.0], [float("inf"), 0.0]])
+    def test_non_finite_query_vector_returns_zero_scores(self, azure_mysql_instance, query_vec):
+        cursor = azure_mysql_instance.connection_pool.connection().cursor()
+        cursor.fetchall = Mock(return_value=[
+            {"id": "doc1", "vector": json.dumps([1.0, 0.0]), "payload": json.dumps({"text": "a"})},
+        ])
+
+        results = azure_mysql_instance.search(query="q", vectors=query_vec, top_k=1)
+
+        assert [r.id for r in results] == ["doc1"]
+        assert [r.score for r in results] == [0.0]

@@ -315,12 +315,23 @@ class AzureMySQL(VectorStoreBase):
 
         # Calculate cosine similarity in Python
         import numpy as np
-        query_vec = np.array(vectors)
+
+        def _unit_vector(vec: np.ndarray) -> Optional[np.ndarray]:
+            max_abs = float(np.max(np.abs(vec))) if vec.size else 0.0
+            if not np.isfinite(max_abs) or max_abs == 0.0:
+                return None
+            scaled = vec / max_abs
+            return scaled / np.linalg.norm(scaled)
+
+        unit_query = _unit_vector(np.array(vectors, dtype=float))
         scored_results = []
 
         for row in results:
-            vec = np.array(json.loads(row['vector']))
-            similarity = float(np.dot(query_vec, vec) / (np.linalg.norm(query_vec) * np.linalg.norm(vec)))
+            if unit_query is None:
+                similarity = 0.0
+            else:
+                unit_vec = _unit_vector(np.array(json.loads(row['vector']), dtype=float))
+                similarity = float(np.dot(unit_query, unit_vec)) if unit_vec is not None else 0.0
             scored_results.append((row['id'], similarity, row['payload']))
 
         scored_results.sort(key=lambda x: x[1], reverse=True)
