@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 
@@ -16,12 +16,28 @@ def _encode_path_segment(value: Any) -> str:
     return quote(str(value), safe="")
 
 
+class InvalidBaseUrlError(Exception):
+    """The configured base_url is not a usable http(s) URL."""
+
+
+def _validate_base_url(base_url: str) -> str:
+    """Reject base URLs that would fail on every request with httpx's raw
+    UnsupportedProtocol error (e.g. a missing http:// or https:// scheme)."""
+    parsed = urlparse(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise InvalidBaseUrlError(
+            f"Invalid base_url '{base_url}': it must start with http:// or https:// "
+            "(for example https://api.mem0.ai)."
+        )
+    return base_url
+
+
 class PlatformBackend(Backend):
     """Backend that talks to the mem0 Platform API."""
 
     def __init__(self, config: PlatformConfig) -> None:
         self.config = config
-        self.base_url = config.base_url.rstrip("/")
+        self.base_url = _validate_base_url(config.base_url.rstrip("/"))
         self._client = httpx.Client(
             base_url=self.base_url,
             headers={

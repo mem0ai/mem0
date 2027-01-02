@@ -108,8 +108,10 @@ def _get_backend_and_config(
     """
     global _validated_user_email
 
+    import httpx
+
     from mem0_cli.backend import get_backend
-    from mem0_cli.backend.platform import AuthError
+    from mem0_cli.backend.platform import AuthError, InvalidBaseUrlError
     from mem0_cli.config import load_config, save_config
 
     config = load_config()
@@ -127,7 +129,18 @@ def _get_backend_and_config(
         )
         raise typer.Exit(1)
 
-    backend = get_backend(config)
+    try:
+        backend = get_backend(config)
+    except InvalidBaseUrlError as e:
+        print_error(
+            err_console,
+            str(e),
+            hint=(
+                "Run 'mem0 config set platform.base_url https://api.mem0.ai' "
+                "or pass --base-url https://api.mem0.ai to fix it."
+            ),
+        )
+        raise typer.Exit(1) from None
 
     # Validate the API key upfront with a fast timeout
     try:
@@ -144,6 +157,19 @@ def _get_backend_and_config(
             err_console,
             "Invalid or expired API key.",
             hint="Run 'mem0 init' or set MEM0_API_KEY environment variable.",
+        )
+        raise typer.Exit(1) from None
+    except (httpx.UnsupportedProtocol, httpx.InvalidURL) as e:
+        # A malformed base_url is a configuration problem, not a network
+        # problem; report it as such instead of the misleading
+        # "network issue ... Proceeding anyway" warning.
+        print_error(
+            err_console,
+            f"Invalid base_url configuration: {e}",
+            hint=(
+                "Set a URL starting with http:// or https://, e.g. "
+                "'mem0 config set platform.base_url https://api.mem0.ai'."
+            ),
         )
         raise typer.Exit(1) from None
     except Exception:

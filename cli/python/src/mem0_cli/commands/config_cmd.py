@@ -114,6 +114,20 @@ def cmd_config_set(key: str, value: str) -> None:
 
     set_current_command("config set")
     config = load_config()
+    if key == "platform.base_url":
+        from mem0_cli.backend.platform import InvalidBaseUrlError, _validate_base_url
+
+        try:
+            _validate_base_url(value)
+        except InvalidBaseUrlError as e:
+            print_error(
+                err_console,
+                str(e),
+                hint=(
+                    "Example: mem0 config set platform.base_url https://api.mem0.ai"
+                ),
+            )
+            raise SystemExit(1) from None
     if set_nested_value(config, key, value):
         save_config(config)
         display = redact_key(value) if "key" in key else value
