@@ -4,9 +4,9 @@ import re
 from typing import Any, Dict, List
 
 from mem0.configs.prompts import (
-    AGENT_MEMORY_EXTRACTION_PROMPT,
-    FACT_RETRIEVAL_PROMPT,
-    USER_MEMORY_EXTRACTION_PROMPT,
+    get_agent_memory_extraction_prompt,
+    get_fact_retrieval_prompt,
+    get_user_memory_extraction_prompt,
 )
 
 logger = logging.getLogger(__name__)
@@ -23,14 +23,14 @@ def get_fact_retrieval_messages(message, is_agent_memory=False):
         tuple: (system_prompt, user_prompt)
     """
     if is_agent_memory:
-        return AGENT_MEMORY_EXTRACTION_PROMPT, f"Input:\n{message}"
+        return get_agent_memory_extraction_prompt(), f"Input:\n{message}"
     else:
-        return USER_MEMORY_EXTRACTION_PROMPT, f"Input:\n{message}"
+        return get_user_memory_extraction_prompt(), f"Input:\n{message}"
 
 
 def get_fact_retrieval_messages_legacy(message):
     """Legacy function for backward compatibility."""
-    return FACT_RETRIEVAL_PROMPT, f"Input:\n{message}"
+    return get_fact_retrieval_prompt(), f"Input:\n{message}"
 
 
 def ensure_json_instruction(system_prompt, user_prompt):
