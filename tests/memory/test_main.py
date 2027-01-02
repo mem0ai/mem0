@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from mem0.exceptions import LLMError, VectorStoreError
+from mem0.exceptions import EmbeddingErrorClass, LLMError, VectorStoreError
 from mem0.memory.main import AsyncMemory, Memory
 
 
@@ -1180,6 +1180,7 @@ class TestAddPipelineEntityEmbeddingCountGuard:
             "expected count-mismatch warning was not emitted"
         )
 
+
 class TestPartialInsertFailure:
     """Records the vector store rejects must never be reported as successful ADDs (#6911)."""
 
@@ -1333,6 +1334,409 @@ class TestAsyncPartialInsertFailure:
             )
 
         mock_async_memory.db.save_messages.assert_called_once()
+
+
+class TestAddPipelineMemoryEmbeddingCountGuard:
+    """An extracted memory text that ends up with no embedding must surface the
+    loss, not vanish from the add silently.
+
+    Two paths get there. `dict(zip(mem_texts, mem_embeddings_list))` truncates to
+    the shorter side, so a short `embed_batch` return drops the tail. And every
+    shipped embedder raises on a count mismatch instead of returning short
+    (`openai.py:77` and seven siblings; `base.py:47` is one-to-one by
+    construction), which sends add() into the per-item fallback, where an
+    individual `embed()` failure is logged and the text simply never enters
+    `embed_map`. The guard therefore compares `embed_map` against `mem_texts`
+    once the embedding path has settled, covering both; checking inside the
+    `try` only ever saw the first. Caller-visible surfacing is tracked
+    separately.
+    """
+
+    @pytest.fixture
+    def mock_memory(self, mocker):
+        _setup_mocks(mocker)
+        memory = Memory()
+        memory.config = mocker.MagicMock()
+        memory.config.custom_instructions = None
+        memory.config.custom_update_memory_prompt = None
+        memory.custom_instructions = None
+        memory.api_version = "v1.1"
+        memory.db.get_last_messages = MagicMock(return_value=[])
+        memory.db.save_messages = MagicMock()
+        memory.db.batch_add_history = MagicMock()
+        return memory
+
+    @pytest.fixture
+    def mock_async_memory(self, mocker):
+        _setup_mocks(mocker)
+        memory = AsyncMemory()
+        memory.config = mocker.MagicMock()
+        memory.config.custom_instructions = None
+        memory.config.custom_update_memory_prompt = None
+        memory.custom_instructions = None
+        memory.api_version = "v1.1"
+        memory.db.get_last_messages = MagicMock(return_value=[])
+        memory.db.save_messages = MagicMock()
+        memory.db.batch_add_history = MagicMock()
+        return memory
+
+    @staticmethod
+    def _short_memory_embed_batch(texts, memory_action="add"):
+        # The extracted memory texts come back short (1 vector for 2); any other
+        # batch (e.g. entities) embeds normally. Requires a custom
+        # EmbeddingBase subclass: every shipped embedder raises instead.
+        if any(t in ("fact one", "fact two") for t in texts):
+            return [[0.1] * 10]
+        return [[0.1] * 10 for _ in texts]
+
+    @staticmethod
+    def _raising_memory_embed_batch(texts, memory_action="add"):
+        # What the shipped embedders actually do on a count mismatch (e.g.
+        # OpenAIEmbedding at openai.py:77): raise rather than return short,
+        # which routes add() into the per-item fallback.
+        if any(t in ("fact one", "fact two") for t in texts):
+            raise ValueError("embed_batch() returned 1 embeddings for 2 texts")
+        return [[0.1] * 10 for _ in texts]
+
+    @staticmethod
+    def _fallback_embed_one_failure(text, memory_action="add"):
+        # In the fallback, "fact two" fails on its own too, so it never enters
+        # embed_map — the drop the in-try check could not see.
+        if text == "fact two":
+            raise RuntimeError("provider rejected the text")
+        return [0.1] * 10
+
+    def test_sync_short_memory_embeddings_warn_not_silent(self, mock_memory, mocker, caplog):
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(side_effect=self._short_memory_embed_batch)
+        mock_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = []
+        with caplog.at_level(logging.WARNING):
+            result = mock_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "two facts"}],
+                metadata={},
+                filters={"user_id": "u1"},
+                infer=True,
+                failed=failed,
+            )
+
+        assert any("memory texts have no embedding" in r.message for r in caplog.records), (
+            "expected memory-embedding count-mismatch warning was not emitted"
+        )
+        assert any("may not correspond" in r.message for r in caplog.records), (
+            "positional-pairing warning was not emitted"
+        )
+
+        # The aligned memory persists; the unmatched text is surfaced under `failed`
+        # as a provider error rather than silently dropped.
+        assert len(result) == 1
+        assert len(failed) == 1
+        assert failed[0]["error_class"] == EmbeddingErrorClass.PROVIDER
+        assert "fact" in failed[0]["text"]
+
+    @pytest.mark.asyncio
+    async def test_async_short_memory_embeddings_warn_not_silent(self, mock_async_memory, mocker, caplog):
+        mock_async_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_async_memory.embedding_model = Mock()
+        mock_async_memory.embedding_model.embed_batch = Mock(side_effect=self._short_memory_embed_batch)
+        mock_async_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = []
+        with caplog.at_level(logging.WARNING):
+            result = await mock_async_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "two facts"}],
+                metadata={},
+                effective_filters={"user_id": "u1"},
+                infer=True,
+                failed=failed,
+            )
+
+        assert any("memory texts have no embedding" in r.message for r in caplog.records), (
+            "expected memory-embedding count-mismatch warning was not emitted"
+        )
+        assert any("may not correspond" in r.message for r in caplog.records), (
+            "positional-pairing warning was not emitted"
+        )
+
+        assert len(result) == 1
+        assert len(failed) == 1
+        assert failed[0]["error_class"] == EmbeddingErrorClass.PROVIDER
+        assert "fact" in failed[0]["text"]
+
+    def test_sync_raising_batch_then_failed_fallback_warns(self, mock_memory, mocker, caplog):
+        """The path a shipped embedder actually takes: embed_batch raises, the
+        per-item fallback loses one text, and the loss is still reported."""
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(side_effect=self._raising_memory_embed_batch)
+        mock_memory.embedding_model.embed = Mock(side_effect=self._fallback_embed_one_failure)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        with caplog.at_level(logging.WARNING):
+            result = mock_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "two facts"}],
+                metadata={},
+                filters={"user_id": "u1"},
+                infer=True,
+            )
+
+        assert any("memory texts have no embedding" in r.message for r in caplog.records), (
+            "a text lost in the per-item fallback was not reported"
+        )
+        assert len(result) == 1
+
+    def test_overlong_batch_return_is_reported(self, mock_memory, mocker, caplog):
+        """More vectors than texts: zip() drops the extras so nothing is missing
+        from embed_map, but the response ordering is not what the pairing
+        assumes, so it must not pass silently."""
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(
+            side_effect=lambda texts, memory_action="add": [[0.1] * 10 for _ in texts] + [[0.2] * 10]
+        )
+        mock_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        with caplog.at_level(logging.WARNING):
+            result = mock_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "two facts"}],
+                metadata={},
+                filters={"user_id": "u1"},
+                infer=True,
+            )
+
+        # Nothing is missing, so only the pairing warning applies.
+        assert not any("have no embedding" in r.message for r in caplog.records)
+        assert any("may not correspond" in r.message for r in caplog.records), (
+            "an over-long batch return passed silently"
+        )
+        assert len(result) == 2
+
+    def test_repeated_text_embedded_correctly_does_not_warn(self, mock_memory, mocker, caplog):
+        """A fact extracted twice yields one embed_map entry for two mem_texts.
+        Nothing is lost — hash dedup collapses it downstream — so comparing
+        lengths would cry wolf. The set comparison must stay quiet."""
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact one"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(side_effect=lambda texts, memory_action="add": [[0.1] * 10 for _ in texts])
+        mock_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        with caplog.at_level(logging.WARNING):
+            result = mock_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "the same fact twice"}],
+                metadata={},
+                filters={"user_id": "u1"},
+                infer=True,
+            )
+
+        assert not any("have no embedding" in r.message for r in caplog.records), (
+            "a correctly embedded duplicate text was reported as missing"
+        )
+        assert not any("may not correspond" in r.message for r in caplog.records), (
+            "a correct one-vector-per-text return was reported as misaligned"
+        )
+        assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_async_raising_batch_then_failed_fallback_warns(self, mock_async_memory, mocker, caplog):
+        mock_async_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_async_memory.embedding_model = Mock()
+        mock_async_memory.embedding_model.embed_batch = Mock(side_effect=self._raising_memory_embed_batch)
+        mock_async_memory.embedding_model.embed = Mock(side_effect=self._fallback_embed_one_failure)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        with caplog.at_level(logging.WARNING):
+            result = await mock_async_memory._add_to_vector_store(
+                messages=[{"role": "user", "content": "two facts"}],
+                metadata={},
+                effective_filters={"user_id": "u1"},
+                infer=True,
+            )
+
+        assert any("memory texts have no embedding" in r.message for r in caplog.records), (
+            "a text lost in the per-item fallback was not reported"
+        )
+        assert len(result) == 1
+
+    def test_infer_false_invalid_embed_recorded_in_failed(self, mock_memory):
+        mock_memory.embedding_model = Mock()
+        # A NaN vector is structurally invalid: surface it, don't persist it.
+        mock_memory.embedding_model.embed = Mock(return_value=[float("nan")] * 10)
+
+        failed = []
+        result = mock_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "a raw fact"}],
+            metadata={},
+            filters={"user_id": "u1"},
+            infer=False,
+            failed=failed,
+        )
+
+        assert result == []
+        assert len(failed) == 1
+        assert failed[0]["error_class"] == EmbeddingErrorClass.VALIDATION
+
+    def test_infer_true_nan_vector_recorded_as_validation(self, mock_memory, mocker):
+        mock_memory.llm.generate_response.return_value = '{"memory": [{"text": "fact one"}]}'
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(return_value=[[float("nan")] * 10])
+        mock_memory.embedding_model.embed = Mock(return_value=[float("nan")] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[]])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = []
+        result = mock_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "a fact"}],
+            metadata={},
+            filters={"user_id": "u1"},
+            infer=True,
+            failed=failed,
+        )
+
+        assert len(result) == 0
+        assert len(failed) == 1
+        assert failed[0]["error_class"] == EmbeddingErrorClass.VALIDATION
+
+    def test_insert_failure_recorded_in_failed_and_dropped_from_results(self, mock_memory, mocker):
+        # Two facts: the batch insert fails for both, and the per-item fallback
+        # recovers "fact one" but not "fact two" — a total-batch failure with one
+        # persisted survivor, distinct from #6911's all-fail-and-raise case above.
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed_batch = Mock(return_value=[[0.1] * 10, [0.2] * 10])
+        mock_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        real_insert = mock_memory.vector_store.insert
+
+        def flaky_insert(vectors, ids, payloads):
+            if len(ids) > 1:
+                raise RuntimeError("batch insert rejected")
+            if payloads[0]["data"] == "fact two":
+                raise RuntimeError("store down")
+            return real_insert(vectors=vectors, ids=ids, payloads=payloads)
+
+        mock_memory.vector_store.insert = Mock(side_effect=flaky_insert)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[], []])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = []
+        result = mock_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "two facts"}],
+            metadata={},
+            filters={"user_id": "u1"},
+            infer=True,
+            failed=failed,
+        )
+
+        # "fact one" persisted and is reported; "fact two" never stored, surfaced
+        # under failed as internal_error and dropped from results.
+        assert [r["memory"] for r in result] == ["fact one"]
+        assert len(failed) == 1
+        assert failed[0]["text"] == "fact two"
+        assert failed[0]["error_class"] == EmbeddingErrorClass.INTERNAL
+        assert "insert" in failed[0]["error"]
+
+    def test_add_labels_failed_entries_with_cross_sdk_wire_fields(self, mock_memory, mocker):
+        # add() attaches error_code + remediation to every failed entry, matching the
+        # TS SDK's machine-keyed fields (mem0ai#6794).
+        def fake_add(*args, failed=None, **kwargs):
+            failed.append({"text": "d", "error_class": EmbeddingErrorClass.VALIDATION, "error": "dimension 3 != expected 10"})
+            failed.append({"text": "n", "error_class": EmbeddingErrorClass.VALIDATION, "error": "non-finite component (NaN/Inf)"})
+            failed.append({"text": "p", "error_class": EmbeddingErrorClass.PROVIDER, "error": "429 rate limit"})
+            failed.append({"text": "a", "error_class": EmbeddingErrorClass.PROVIDER, "error": "401 unauthorized", "_status": 401})
+            failed.append({"text": "i", "error_class": EmbeddingErrorClass.INTERNAL, "error": "boom"})
+            return []
+
+        mock_memory._add_to_vector_store = Mock(side_effect=fake_add)
+        mocker.patch("mem0.memory.main.detect_temporal_usage_from_metadata", return_value=None)
+        mocker.patch("mem0.memory.main.detect_scale_threshold_from_add_result", return_value=None)
+        mocker.patch("mem0.memory.main.display_first_run_notice")
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = mock_memory.add(messages=[{"role": "user", "content": "hi"}], user_id="u1")["failed"]
+        by_text = {f["text"]: f for f in failed}
+        assert (by_text["d"]["error_code"], by_text["d"]["remediation"]) == ("EMBED_002", "reconfigure")
+        assert (by_text["n"]["error_code"], by_text["n"]["remediation"]) == ("EMBED_002", "escalate")
+        assert (by_text["p"]["error_code"], by_text["p"]["remediation"]) == ("EMBED_001", "retry")
+        assert (by_text["a"]["error_code"], by_text["a"]["remediation"]) == ("EMBED_003", "escalate")
+        assert (by_text["i"]["error_code"], by_text["i"]["remediation"]) == ("EMBED_004", "escalate")
+
+    def test_failed_entries_carry_source_index(self, mock_memory, mocker):
+        mock_memory.llm.generate_response.return_value = (
+            '{"memory": [{"text": "fact one"}, {"text": "fact two"}]}'
+        )
+        mock_memory.embedding_model = Mock()
+        # 1 vector for 2 texts: the second text is the short-batch drop, at index 1.
+        mock_memory.embedding_model.embed_batch = Mock(return_value=[[0.1] * 10])
+        mock_memory.embedding_model.embed = Mock(return_value=[0.1] * 10)
+        mocker.patch("mem0.memory.main.extract_entities_batch", return_value=[[]])
+        mocker.patch("mem0.memory.main.capture_event")
+
+        failed = []
+        mock_memory._add_to_vector_store(
+            messages=[{"role": "user", "content": "two facts"}],
+            metadata={},
+            filters={"user_id": "u1"},
+            infer=True,
+            failed=failed,
+        )
+
+        assert failed[0]["index"] == 1
+
+    def test_infer_false_index_survives_dropped_tool_call_turn(self, mock_memory):
+        # The caller's array has a content-less assistant tool-call at position 1;
+        # parse_vision_messages drops it, so post-parse positions shift. failed[]
+        # must still report the CALLER's position (2), not the post-parse one (1).
+        mock_memory.embedding_model = Mock()
+        mock_memory.embedding_model.embed = Mock(side_effect=[[0.1] * 10, [float("nan")] * 10])
+
+        caller_messages = [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "tool_calls": [{"function": {"name": "f"}}]},
+            {"role": "user", "content": "second"},
+        ]
+        from mem0.memory.utils import parse_vision_messages
+
+        parsed, source_indices = parse_vision_messages(caller_messages, return_source_indices=True)
+        assert len(parsed) == 2
+
+        failed = []
+        mock_memory._add_to_vector_store(
+            messages=parsed,
+            metadata={},
+            filters={"user_id": "u1"},
+            infer=False,
+            failed=failed,
+            source_indices=source_indices,
+        )
+
+        assert len(failed) == 1
+        assert failed[0]["index"] == 2
+        assert failed[0]["text"] == "second"
 
 
 def test_update_racing_delete_does_not_recreate_memory(mocker, tmp_path):
