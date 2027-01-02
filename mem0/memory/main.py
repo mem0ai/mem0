@@ -1130,6 +1130,7 @@ class Memory(MemoryBase):
         # Phase 3: Batch embed all extracted memory texts
         mem_texts = [m.get("text", "") for m in extracted_memories if m.get("text")]
         embed_map = {}
+        batch_count = None
         # Seed the dimension check from the embedder's configured dims when set to a
         # positive int; otherwise fall back to the first accepted vector (intra-batch
         # consistency), which also avoids false rejects when dims are unset/misconfigured.
@@ -1137,6 +1138,7 @@ class Memory(MemoryBase):
         batch_dim = _configured_dim if isinstance(_configured_dim, int) and _configured_dim > 0 else None
         try:
             mem_embeddings_list = self.embedding_model.embed_batch(mem_texts, "add")
+            batch_count = len(mem_embeddings_list)
         except Exception as e:
             logger.warning(f"Batch embedding failed, falling back to per-item: {e}")
             mem_embeddings_list = None
@@ -1167,6 +1169,33 @@ class Memory(MemoryBase):
                     )
                     continue
                 batch_dim = _record_embedding(text, vec, embed_map, failed, batch_dim, i)
+
+        # Catches a memory text left out of embed_map whatever the reason: a short
+        # embed_batch() return, a vector rejected by _record_embedding(), or an
+        # individual failure inside the per-item fallback above. Compared as a set because embed_map is keyed by
+        # text, so repeated texts collapse to one entry without anything being
+        # lost.
+        unique_texts = set(mem_texts)
+        missing = unique_texts - embed_map.keys()
+        if missing:
+            logger.warning(
+                "%d of %d memory texts have no embedding and are not stored",
+                len(missing),
+                len(unique_texts),
+            )
+        # A count disagreement also means the surviving pairs cannot be trusted:
+        # the loop above pairs by position, so a vector missing from the middle of
+        # the response leaves every text after it holding its neighbour's vector,
+        # and a longer-than-expected response says the ordering is not what this
+        # code assumes. Reported, not repaired: re-embedding or refusing the
+        # batch would change what add() stores.
+        if batch_count is not None and batch_count != len(mem_texts):
+            logger.warning(
+                "embed_batch() returned %d vectors for %d memory texts — pairing "
+                "is positional, so stored vectors may not correspond to their text",
+                batch_count,
+                len(mem_texts),
+            )
 
         # Phase 4: Per-memory CPU processing + Phase 5: Hash dedup
         # Build set of existing hashes for dedup
@@ -2275,11 +2304,13 @@ class Memory(MemoryBase):
         else:
             embeddings = self.embedding_model.embed(data, "update")
 
-        self.vector_store.update(
+        updated = self.vector_store.update(
             vector_id=memory_id,
             vector=embeddings,
             payload=new_metadata,
         )
+        if updated is False:
+            raise ValueError(f"Memory with id {memory_id} not found. Please provide a valid 'memory_id'")
         logger.info(f"Updating memory with ID {memory_id=} with {data=}")
 
         self.db.add_history(
@@ -2901,6 +2932,7 @@ class AsyncMemory(MemoryBase):
         # Phase 3: Batch embed all extracted memory texts
         mem_texts = [m.get("text", "") for m in extracted_memories if m.get("text")]
         embed_map = {}
+        batch_count = None
         # Seed the dimension check from the embedder's configured dims when set to a
         # positive int; otherwise fall back to the first accepted vector (intra-batch
         # consistency), which also avoids false rejects when dims are unset/misconfigured.
@@ -2908,6 +2940,7 @@ class AsyncMemory(MemoryBase):
         batch_dim = _configured_dim if isinstance(_configured_dim, int) and _configured_dim > 0 else None
         try:
             mem_embeddings_list = await asyncio.to_thread(self.embedding_model.embed_batch, mem_texts, "add")
+            batch_count = len(mem_embeddings_list)
         except Exception as e:
             logger.warning(f"Batch embedding failed, falling back to per-item (async): {e}")
             mem_embeddings_list = None
@@ -2938,6 +2971,33 @@ class AsyncMemory(MemoryBase):
                     )
                     continue
                 batch_dim = _record_embedding(text, vec, embed_map, failed, batch_dim, i)
+
+        # Catches a memory text left out of embed_map whatever the reason: a short
+        # embed_batch() return, a vector rejected by _record_embedding(), or an
+        # individual failure inside the per-item fallback above. Compared as a set because embed_map is keyed by
+        # text, so repeated texts collapse to one entry without anything being
+        # lost.
+        unique_texts = set(mem_texts)
+        missing = unique_texts - embed_map.keys()
+        if missing:
+            logger.warning(
+                "%d of %d memory texts have no embedding and are not stored",
+                len(missing),
+                len(unique_texts),
+            )
+        # A count disagreement also means the surviving pairs cannot be trusted:
+        # the loop above pairs by position, so a vector missing from the middle of
+        # the response leaves every text after it holding its neighbour's vector,
+        # and a longer-than-expected response says the ordering is not what this
+        # code assumes. Reported, not repaired: re-embedding or refusing the
+        # batch would change what add() stores.
+        if batch_count is not None and batch_count != len(mem_texts):
+            logger.warning(
+                "embed_batch() returned %d vectors for %d memory texts — pairing "
+                "is positional, so stored vectors may not correspond to their text",
+                batch_count,
+                len(mem_texts),
+            )
 
         # Phase 4: Per-memory CPU processing + Phase 5: Hash dedup
         existing_hashes = set()
@@ -4081,12 +4141,14 @@ class AsyncMemory(MemoryBase):
         else:
             embeddings = await asyncio.to_thread(self.embedding_model.embed, data, "update")
 
-        await asyncio.to_thread(
+        updated = await asyncio.to_thread(
             self.vector_store.update,
             vector_id=memory_id,
             vector=embeddings,
             payload=new_metadata,
         )
+        if updated is False:
+            raise ValueError(f"Memory with id {memory_id} not found. Please provide a valid 'memory_id'")
         logger.info(f"Updating memory with ID {memory_id=} with {data=}")
 
         await asyncio.to_thread(
