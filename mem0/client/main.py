@@ -646,15 +646,17 @@ class MemoryClient:
         """
         _reject_blank_entity_ids({"user_id": user_id, "agent_id": agent_id, "app_id": app_id, "run_id": run_id})
 
-        if user_id:
-            to_delete = [{"type": "user", "name": user_id}]
-        elif agent_id:
-            to_delete = [{"type": "agent", "name": agent_id}]
-        elif app_id:
-            to_delete = [{"type": "app", "name": app_id}]
-        elif run_id:
-            to_delete = [{"type": "run", "name": run_id}]
-        else:
+        to_delete = [
+            {"type": entity_type, "name": entity_name}
+            for entity_type, entity_name in (
+                ("user", user_id),
+                ("agent", agent_id),
+                ("app", app_id),
+                ("run", run_id),
+            )
+            if entity_name
+        ]
+        if not to_delete:
             entities = self.users()
             # Filter entities based on provided IDs using list comprehension
             to_delete = [{"type": entity["type"], "name": entity["name"]} for entity in entities["results"]]
@@ -1732,15 +1734,17 @@ class AsyncMemoryClient:
         """
         _reject_blank_entity_ids({"user_id": user_id, "agent_id": agent_id, "app_id": app_id, "run_id": run_id})
 
-        if user_id:
-            to_delete = [{"type": "user", "name": user_id}]
-        elif agent_id:
-            to_delete = [{"type": "agent", "name": agent_id}]
-        elif app_id:
-            to_delete = [{"type": "app", "name": app_id}]
-        elif run_id:
-            to_delete = [{"type": "run", "name": run_id}]
-        else:
+        to_delete = [
+            {"type": entity_type, "name": entity_name}
+            for entity_type, entity_name in (
+                ("user", user_id),
+                ("agent", agent_id),
+                ("app", app_id),
+                ("run", run_id),
+            )
+            if entity_name
+        ]
+        if not to_delete:
             entities = await self.users()
             # Filter entities based on provided IDs using list comprehension
             to_delete = [{"type": entity["type"], "name": entity["name"]} for entity in entities["results"]]
