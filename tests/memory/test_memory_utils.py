@@ -188,6 +188,29 @@ class TestProcessTelemetryFilters:
     def test_none_filters_returns_empty_list_and_dict(self):
         assert process_telemetry_filters(None) == ([], {})
 
+    def test_none_id_values_are_skipped(self):
+        import hashlib
+
+        keys, encoded_ids = process_telemetry_filters(
+            {"user_id": None, "agent_id": "agent-1", "run_id": None}
+        )
+        assert keys == ["user_id", "agent_id", "run_id"]
+        assert encoded_ids == {
+            "agent_id": hashlib.md5("agent-1".encode()).hexdigest()
+        }
+
+    def test_non_str_id_values_are_coerced_to_str(self):
+        import hashlib
+
+        keys, encoded_ids = process_telemetry_filters(
+            {"user_id": 12345, "run_id": 99}
+        )
+        assert keys == ["user_id", "run_id"]
+        assert encoded_ids == {
+            "user_id": hashlib.md5("12345".encode()).hexdigest(),
+            "run_id": hashlib.md5("99".encode()).hexdigest(),
+        }
+
 
 class TestRemoveCodeBlocks:
     def test_none_content_returns_empty_string(self):
