@@ -1312,6 +1312,9 @@ class Memory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
@@ -1468,6 +1471,9 @@ class Memory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
             raise ValueError(
                 "filters must contain at least one of: user_id, agent_id, run_id. "
@@ -2995,6 +3001,9 @@ class AsyncMemory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):
@@ -3153,6 +3162,9 @@ class AsyncMemory(MemoryBase):
             effective_filters["run_id"] = _validate_and_trim_entity_id(
                 effective_filters["run_id"], "run_id"
             )
+        for entity_key in ("user_id", "agent_id", "run_id"):
+            if effective_filters.get(entity_key) is None:
+                effective_filters.pop(entity_key, None)
 
         # Validate filters contains at least one entity ID
         if not any(key in effective_filters for key in ("user_id", "agent_id", "run_id")):

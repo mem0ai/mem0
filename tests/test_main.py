@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from unittest.mock import Mock, patch
@@ -5,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mem0.configs.base import MemoryConfig
-from mem0.memory.main import Memory, _validate_and_trim_entity_id
+from mem0.memory.main import AsyncMemory, Memory, _validate_and_trim_entity_id
 
 
 @pytest.fixture(autouse=True)
@@ -475,6 +476,114 @@ class TestEntityIdValidation:
 
         _, kwargs = memory_instance.vector_store.list.call_args
         assert kwargs["filters"]["user_id"] == "42"
+
+
+@pytest.fixture
+def async_memory_instance():
+    with (
+        patch("mem0.utils.factory.EmbedderFactory") as mock_embedder,
+        patch("mem0.memory.main.VectorStoreFactory") as mock_vector_store,
+        patch("mem0.utils.factory.LlmFactory") as mock_llm,
+        patch("mem0.memory.telemetry.capture_event"),
+    ):
+        mock_embedder.create.return_value = Mock()
+        mock_vector_store.create.return_value = Mock()
+        mock_llm.create.return_value = Mock()
+        return AsyncMemory(MemoryConfig(version="v1.1"))
+
+
+class TestNoneEntityFilters:
+    """None-valued entity filter IDs are treated as unset, not as a scope."""
+
+    def test_get_all_rejects_none_entity_id(self, memory_instance):
+        memory_instance.vector_store.list = Mock()
+
+        with pytest.raises(ValueError, match="filters must contain at least one of"):
+            memory_instance.get_all(filters={"user_id": None})
+
+        memory_instance.vector_store.list.assert_not_called()
+
+    def test_search_rejects_none_entity_id(self, memory_instance):
+        memory_instance.embedding_model.embed = Mock()
+        memory_instance.vector_store.search = Mock()
+
+        with pytest.raises(ValueError, match="filters must contain at least one of"):
+            memory_instance.search("hello", filters={"user_id": None})
+
+        memory_instance.embedding_model.embed.assert_not_called()
+        memory_instance.vector_store.search.assert_not_called()
+
+    def test_get_all_drops_none_entity_id_next_to_valid_scope(self, memory_instance):
+        memory_instance.vector_store.list = Mock(return_value=([], None))
+
+        memory_instance.get_all(filters={"user_id": None, "agent_id": "a1"})
+
+        _, kwargs = memory_instance.vector_store.list.call_args
+        assert kwargs["filters"] == {"agent_id": "a1"}
+
+    def test_search_drops_none_entity_id_next_to_valid_scope(self, memory_instance):
+        memory_instance.vector_store.search = Mock(return_value=[])
+        memory_instance.vector_store.keyword_search = Mock(return_value=None)
+        memory_instance.embedding_model.embed = Mock(return_value=[0.1, 0.2, 0.3])
+
+        with patch("mem0.memory.main.lemmatize_for_bm25", return_value="hello"), patch(
+            "mem0.memory.main.extract_entities", return_value=[]
+        ):
+            memory_instance.search("hello", filters={"user_id": None, "agent_id": "a1"})
+
+        _, kwargs = memory_instance.vector_store.search.call_args
+        assert kwargs["filters"] == {"agent_id": "a1"}
+
+    def test_async_get_all_rejects_none_entity_id(self, async_memory_instance):
+        async_memory_instance.vector_store.list = Mock()
+
+        with pytest.raises(ValueError, match="filters must contain at least one of"):
+            asyncio.run(async_memory_instance.get_all(filters={"user_id": None}))
+
+        async_memory_instance.vector_store.list.assert_not_called()
+
+    def test_async_search_rejects_none_entity_id(self, async_memory_instance):
+        async_memory_instance.embedding_model.embed = Mock()
+        async_memory_instance.vector_store.search = Mock()
+
+        with pytest.raises(ValueError, match="filters must contain at least one of"):
+            asyncio.run(async_memory_instance.search("hello", filters={"user_id": None}))
+
+        async_memory_instance.embedding_model.embed.assert_not_called()
+        async_memory_instance.vector_store.search.assert_not_called()
+
+    def test_async_get_all_drops_none_entity_id_next_to_valid_scope(
+        self, async_memory_instance
+    ):
+        async_memory_instance.vector_store.list = Mock(return_value=([], None))
+
+        asyncio.run(
+            async_memory_instance.get_all(filters={"user_id": None, "agent_id": "a1"})
+        )
+
+        _, kwargs = async_memory_instance.vector_store.list.call_args
+        assert kwargs["filters"] == {"agent_id": "a1"}
+
+    def test_async_search_drops_none_entity_id_next_to_valid_scope(
+        self, async_memory_instance
+    ):
+        async_memory_instance.vector_store.search = Mock(return_value=[])
+        async_memory_instance.vector_store.keyword_search = Mock(return_value=None)
+        async_memory_instance.embedding_model.embed = Mock(
+            return_value=[0.1, 0.2, 0.3]
+        )
+
+        with patch("mem0.memory.main.lemmatize_for_bm25", return_value="hello"), patch(
+            "mem0.memory.main.extract_entities", return_value=[]
+        ):
+            asyncio.run(
+                async_memory_instance.search(
+                    "hello", filters={"user_id": None, "agent_id": "a1"}
+                )
+            )
+
+        _, kwargs = async_memory_instance.vector_store.search.call_args
+        assert kwargs["filters"] == {"agent_id": "a1"}
 
 
 class TestSearchParamValidation:
