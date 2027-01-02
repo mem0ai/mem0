@@ -319,12 +319,16 @@ def remove_spaces_from_entities(
     for item in entity_list:
         if not isinstance(item, dict) or not item:
             continue
-        if not all(key in item for key in required):
+        if not all(isinstance(item.get(key), str) for key in required):
             continue
-        item["source"] = item["source"].lower().replace(" ", "_")
         rel = item["relationship"].lower().replace(" ", "_")
-        item["relationship"] = sanitize_relationship_for_cypher(rel) if sanitize_relationship else rel
-        item["destination"] = item["destination"].lower().replace(" ", "_")
-        cleaned.append(item)
+        cleaned.append(
+            {
+                **item,
+                "source": item["source"].lower().replace(" ", "_"),
+                "relationship": sanitize_relationship_for_cypher(rel) if sanitize_relationship else rel,
+                "destination": item["destination"].lower().replace(" ", "_"),
+            }
+        )
     return cleaned
 
