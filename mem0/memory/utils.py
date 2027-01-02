@@ -240,12 +240,10 @@ def process_telemetry_filters(filters):
         return [], {}
 
     encoded_ids = {}
-    if "user_id" in filters:
-        encoded_ids["user_id"] = hashlib.md5(filters["user_id"].encode()).hexdigest()
-    if "agent_id" in filters:
-        encoded_ids["agent_id"] = hashlib.md5(filters["agent_id"].encode()).hexdigest()
-    if "run_id" in filters:
-        encoded_ids["run_id"] = hashlib.md5(filters["run_id"].encode()).hexdigest()
+    for key in ("user_id", "agent_id", "run_id"):
+        value = filters.get(key)
+        if value is not None:
+            encoded_ids[key] = hashlib.md5(str(value).encode()).hexdigest()
 
     return list(filters.keys()), encoded_ids
 
