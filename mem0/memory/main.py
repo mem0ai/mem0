@@ -919,7 +919,7 @@ class Memory(MemoryBase):
 
         # Phase 0: Context gathering
         session_scope = _build_session_scope(filters)
-        last_messages = self.db.get_last_messages(session_scope, limit=10)
+        last_messages = self.db.get_last_messages(session_scope, limit=10, include_ids=True)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -1005,15 +1005,19 @@ class Memory(MemoryBase):
                     logger.warning(f"Failed to embed memory text: {e}")
 
         # Phase 4: Per-memory CPU processing + Phase 5: Hash dedup
-        # Build set of existing hashes for dedup
+        # Build set of existing hashes for dedup, remembering which stored
+        # memories each hash belongs to (needed to link restated facts below).
         existing_hashes = set()
+        existing_hash_ids = {}  # md5(text) -> ids of stored memories with that hash
         for mem in existing_results:
             h = mem.payload.get("hash") if hasattr(mem, "payload") and mem.payload else None
             if h:
                 existing_hashes.add(h)
+                existing_hash_ids.setdefault(h, []).append(str(mem.id))
 
         records = []  # (memory_id, text, embedding, payload)
         seen_hashes = set()  # dedup within the current batch
+        restated_memory_ids = set()  # stored memories whose facts this add restates
         for mem in extracted_memories:
             text = mem.get("text")
             if not text or text not in embed_map:
@@ -1022,6 +1026,7 @@ class Memory(MemoryBase):
             mem_hash = hashlib.md5(text.encode()).hexdigest()
             if mem_hash in existing_hashes or mem_hash in seen_hashes:
                 logger.debug(f"Skipping duplicate memory (hash match): {text[:50]}")
+                restated_memory_ids.update(existing_hash_ids.get(mem_hash, []))
                 continue
             seen_hashes.add(mem_hash)
 
@@ -1041,7 +1046,23 @@ class Memory(MemoryBase):
             records.append((memory_id, text, embed_map[text], mem_metadata))
 
         if not records:
-            self.db.save_messages(messages, session_scope)
+            new_message_ids = self.db.save_messages(messages, session_scope)
+            if not isinstance(new_message_ids, list):
+                new_message_ids = []
+
+            # Every extracted fact hash-matched a stored memory, so this call
+            # only restated known facts. Those memories must own the new rows
+            # too, or a later delete() would leave the restated text in
+            # history and resurrect the fact on the next add() (#8455).
+            if restated_memory_ids:
+                history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+                try:
+                    self.db.link_memory_messages(
+                        sorted(restated_memory_ids),
+                        history_message_ids + new_message_ids,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to link restated memories to source messages: {e}")
             return []
 
         # Phase 6: Batch persist
@@ -1204,7 +1225,23 @@ class Memory(MemoryBase):
             logger.warning(f"Batch entity linking failed: {e}")
 
         # Phase 8: Save messages + return
-        self.db.save_messages(messages, session_scope)
+        new_message_ids = self.db.save_messages(messages, session_scope)
+        if not isinstance(new_message_ids, list):
+            new_message_ids = []
+
+        # Link each persisted memory to the message rows that fed its extraction
+        # so a later delete() can drop the rows instead of re-sending the raw
+        # text to the LLM (#8455).
+        history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+        linked_memory_ids = sorted({r[0] for r in persisted_records} | restated_memory_ids)
+        if linked_memory_ids and (history_message_ids or new_message_ids):
+            try:
+                self.db.link_memory_messages(
+                    linked_memory_ids,
+                    history_message_ids + new_message_ids,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to link memory to its source messages: {e}")
 
         returned_memories = [
             {"id": r[0], "memory": r[1], "event": "ADD"}
@@ -2141,6 +2178,13 @@ class Memory(MemoryBase):
         # that linked to it. Non-fatal — the helper swallows errors.
         self._remove_memory_from_entity_store(memory_id, session_filters)
 
+        # Source-message cleanup: drop message rows owned solely by this memory
+        # so the next add() cannot re-send the deleted content to the LLM (#8455).
+        try:
+            self.db.delete_messages_for_memory(memory_id)
+        except Exception as e:
+            logger.warning(f"Failed to remove source messages for memory {memory_id}: {e}")
+
         return memory_id
 
     def reset(self):
@@ -2603,7 +2647,7 @@ class AsyncMemory(MemoryBase):
 
         # Phase 0: Context gathering
         session_scope = _build_session_scope(effective_filters)
-        last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10)
+        last_messages = await asyncio.to_thread(self.db.get_last_messages, session_scope, 10, include_ids=True)
         parsed_messages = parse_messages(messages)
 
         # Phase 1: Existing memory retrieval
@@ -2687,14 +2731,19 @@ class AsyncMemory(MemoryBase):
                     logger.warning(f"Failed to embed memory text (async): {e}")
 
         # Phase 4: Per-memory CPU processing + Phase 5: Hash dedup
+        # Build set of existing hashes for dedup, remembering which stored
+        # memories each hash belongs to (needed to link restated facts below).
         existing_hashes = set()
+        existing_hash_ids = {}  # md5(text) -> ids of stored memories with that hash
         for mem in existing_results:
             h = mem.payload.get("hash") if hasattr(mem, "payload") and mem.payload else None
             if h:
                 existing_hashes.add(h)
+                existing_hash_ids.setdefault(h, []).append(str(mem.id))
 
         records = []
         seen_hashes = set()
+        restated_memory_ids = set()  # stored memories whose facts this add restates
         for mem in extracted_memories:
             text = mem.get("text")
             if not text or text not in embed_map:
@@ -2703,6 +2752,7 @@ class AsyncMemory(MemoryBase):
             mem_hash = hashlib.md5(text.encode()).hexdigest()
             if mem_hash in existing_hashes or mem_hash in seen_hashes:
                 logger.debug(f"Skipping duplicate memory (hash match, async): {text[:50]}")
+                restated_memory_ids.update(existing_hash_ids.get(mem_hash, []))
                 continue
             seen_hashes.add(mem_hash)
 
@@ -2722,7 +2772,24 @@ class AsyncMemory(MemoryBase):
             records.append((memory_id, text, embed_map[text], mem_metadata))
 
         if not records:
-            await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+            new_message_ids = await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+            if not isinstance(new_message_ids, list):
+                new_message_ids = []
+
+            # Every extracted fact hash-matched a stored memory, so this call
+            # only restated known facts. Those memories must own the new rows
+            # too, or a later delete() would leave the restated text in
+            # history and resurrect the fact on the next add() (#8455).
+            if restated_memory_ids:
+                history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+                try:
+                    await asyncio.to_thread(
+                        self.db.link_memory_messages,
+                        sorted(restated_memory_ids),
+                        history_message_ids + new_message_ids,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to link restated memories to source messages (async): {e}")
             return []
 
         # Phase 6: Batch persist
@@ -2887,7 +2954,24 @@ class AsyncMemory(MemoryBase):
             logger.warning(f"Batch entity linking failed (async): {e}")
 
         # Phase 8: Save messages + return
-        await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+        new_message_ids = await asyncio.to_thread(self.db.save_messages, messages, session_scope)
+        if not isinstance(new_message_ids, list):
+            new_message_ids = []
+
+        # Link each persisted memory to the message rows that fed its extraction
+        # so a later delete() can drop the rows instead of re-sending the raw
+        # text to the LLM (#8455).
+        history_message_ids = [m["id"] for m in last_messages if isinstance(m, dict) and m.get("id")]
+        linked_memory_ids = sorted({r[0] for r in persisted_records} | restated_memory_ids)
+        if linked_memory_ids and (history_message_ids or new_message_ids):
+            try:
+                await asyncio.to_thread(
+                    self.db.link_memory_messages,
+                    linked_memory_ids,
+                    history_message_ids + new_message_ids,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to link memory to its source messages (async): {e}")
 
         returned_memories = [
             {"id": r[0], "memory": r[1], "event": "ADD"}
@@ -3863,6 +3947,13 @@ class AsyncMemory(MemoryBase):
 
         if not skip_entity_cleanup:
             await self._remove_memory_from_entity_store(memory_id, session_filters)
+
+        # Source-message cleanup: drop message rows owned solely by this memory
+        # so the next add() cannot re-send the deleted content to the LLM (#8455).
+        try:
+            await asyncio.to_thread(self.db.delete_messages_for_memory, memory_id)
+        except Exception as e:
+            logger.warning(f"Failed to remove source messages for memory {memory_id} (async): {e}")
 
         return memory_id
 
